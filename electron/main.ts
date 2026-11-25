@@ -42,23 +42,24 @@ async function screenshotAndAsk(): Promise<void> {
     toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
     return
   }
-  if (!screenshots.hasPermission()) {
-    // macOS shows its own permission prompt on the first capture. Until it
-    // is granted the capture contains the wallpaper and no windows.
-    toPage(
-      "chat:notice",
-      "macOS has not allowed screen recording for this app yet, so screenshots may show only the wallpaper. Allow it under System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen the app."
-    )
-  }
+  let shot
   try {
-    const shot = await screenshots.capture(
+    shot = await screenshots.capture(
       () => windows.hideMainWindow(),
       () => windows.showMainWindow()
     )
-    await ask("Here is a screenshot. Read the question in it and answer it.", shot)
   } catch (error) {
-    toPage("chat:notice", `Screenshot failed: ${error instanceof Error ? error.message : String(error)}`)
+    // macOS refuses the capture until Screen Recording is allowed. The
+    // attempt itself makes macOS show its prompt and list the app.
+    toPage(
+      "chat:notice",
+      screenshots.hasPermission()
+        ? `Screenshot failed: ${error instanceof Error ? error.message : String(error)}`
+        : "macOS has not allowed screen recording for this app. Open System Settings > Privacy & Security > Screen & System Audio Recording, switch it on for this app (in development: for the program you ran `npm start` from, such as Terminal), then quit and reopen."
+    )
+    return
   }
+  await ask("Here is a screenshot. Read the question in it and answer it.", shot)
 }
 
 function resetChat(): void {
