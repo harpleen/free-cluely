@@ -96,7 +96,6 @@ html, body {
   -webkit-app-region: drag;
   height: 32px;
   width: 100%;
-  background: transparent;
   cursor: move;
   position: relative;
   z-index: 1000;
@@ -122,9 +121,7 @@ button, input, select, textarea, .interactive {
 
 /* Add visual feedback for draggable area */
 .draggable-area:hover {
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  cursor: move;
 }
 
 /* Dark theme liquid glass variant */
@@ -151,7 +148,8 @@ button, input, select, textarea, .interactive {
 .liquid-glass.chat-container {
   min-height: auto;
   height: auto;
-  background: rgba(255, 255, 255, 0.15);
+  /* Opaque enough for dark text to stay readable over a dark background. */
+  background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(20px) saturate(200%) brightness(110%);
   -webkit-backdrop-filter: blur(20px) saturate(200%) brightness(110%);
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -163,7 +161,8 @@ button, input, select, textarea, .interactive {
 
 /* Thin bar variant of liquid glass - for command bar */
 .liquid-glass-bar {
-  background: rgba(255, 255, 255, 0.25);
+  /* Dark, so the white labels stay readable over a light background. */
+  background: rgba(24, 24, 27, 0.72);
   backdrop-filter: blur(16px) saturate(180%) brightness(120%);
   -webkit-backdrop-filter: blur(16px) saturate(180%) brightness(120%);
   border: 2px solid rgba(255, 255, 255, 0.3);

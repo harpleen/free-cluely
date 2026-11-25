@@ -25,15 +25,14 @@
     "mac": {
       "category": "public.app-category.productivity",
       "target": "dir",
-      "identity": "-"
+      "identity": "-",
+      "hardenedRuntime": false
     }
   },
-  "dependencies": {
+  "devDependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-markdown": "^10.1.0"
-  },
-  "devDependencies": {
+    "react-markdown": "^10.1.0",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.3.0",

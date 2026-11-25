@@ -1,268 +1,114 @@
-# [Sponsored by Recall AI - API for desktop recording](https://docs.recall.ai/docs/desktop-sdk?utm_source=github&utm_medium=sponsorship&utm_campaign=prat011-free-cluely)
-If you’re looking for a hosted desktop recording API, consider checking out [Recall.ai](https://docs.recall.ai/docs/desktop-sdk?utm_source=github&utm_medium=sponsorship&utm_campaign=prat011-free-cluely), an API that records Zoom, Google Meet, Microsoft Teams, in-person meetings, and more.
+# Free Cluely (local fork)
 
-# Cluely
+A small desktop overlay for practising interview questions on a Mac. You screenshot or type a question and a model running on your own computer answers it. Nothing is sent to a cloud service.
 
-[Cluely](https://cluely.com) - The invisible desktop assistant that provides real-time insights, answers, and support during meetings, interviews, presentations, and professional conversations.
+This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free-cluely), cut down and changed. See [AUDIT.md](AUDIT.md) for what was wrong with the original and [Changes from upstream](#changes-from-upstream) for what is different.
 
+## What it does
 
-## 🚀 Quick Start Guide
+- **Chat.** Type a question; the reply streams in and is shown as formatted text. The conversation is remembered until you reset it.
+- **Screenshot a question.** Press Ctrl+Option+S. The app captures the main screen, sends the image to the local model and shows the answer.
+- **Choose the model.** The Models button lists whatever is installed in Ollama.
 
-### Prerequisites
-- Make sure you have Node.js installed on your computer
-- Git installed on your computer  
-- **Either** a Gemini API key (get it from [Google AI Studio](https://makersuite.google.com/app/apikey))
-- **Or** Ollama installed locally for private LLM usage (recommended for privacy)
+## What it does not do
 
-### Installation Steps
+- No cloud models and no API keys. The only network address the app talks to is Ollama on `127.0.0.1:11434`, and that address is fixed in the code.
+- No audio, recording or transcription.
+- No telemetry, analytics or update checks.
+- It does not answer from your own notes yet. That is the next phase.
 
-1. Clone the repository:
+## Visibility
+
+The window keeps upstream's behaviour here, unchanged:
+
+- It is excluded from screen sharing, screenshots and screen recordings (`setContentProtection`).
+- It is hidden from Mission Control and has no Dock icon.
+
+Its only visible handle is the **FC** item in the menu bar, which can show the window and quit the app.
+
+## Requirements
+
+- macOS on Apple Silicon (built and tested on an M1 with 8 GB of memory)
+- [Node.js](https://nodejs.org) 22.12 or newer
+- [Ollama](https://ollama.com) with at least one vision-capable model
+
+## Setup
+
 ```bash
-git clone [repository-url]
-cd free-cluely
+brew install ollama
+brew services start ollama
+ollama pull gemma3:4b
 ```
 
-2. Install dependencies:
 ```bash
-# If you encounter Sharp/Python build errors, use this:
-SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install --ignore-scripts
-npm rebuild sharp
-
-# Or for normal installation:
-npm install
+npm install --ignore-scripts
+node node_modules/electron/install.js
 ```
 
-3. Set up environment variables:
-   - Create a file named `.env` in the root folder
-   
-   **For Gemini (Cloud AI):**
-   ```env
-   GEMINI_API_KEY=your_api_key_here
-   ```
-   
-   **For Ollama (Local/Private AI):**
-   ```env
-   USE_OLLAMA=true
-   OLLAMA_MODEL=llama3.2
-   OLLAMA_URL=http://localhost:11434
-   ```
-   
-   - Save the file
+`--ignore-scripts` stops packages running their own code during install. The second command is Electron's own downloader, which fetches the Electron program and checks it against checksums shipped in the package.
 
-### Running the App
+## Running
 
-#### Method 1: Development Mode (Recommended for first run)
-1. Start the development server:
 ```bash
 npm start
 ```
 
-This command automatically:
-- Starts the Vite dev server on port 5180
-- Waits for the server to be ready
-- Launches the Electron app
+This compiles the main process, starts the page server on port 5180 and opens the app. If the port is taken it stops and says so; choose another with `FREE_CLUELY_PORT=5190 npm start`.
 
-#### Method 2: Production Build
+The first screenshot makes macOS ask for Screen Recording permission. Allow it under System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen the app. In development the permission belongs to the program you started `npm start` from (for example Terminal).
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Option+Space | Show or hide the window |
+| Ctrl+Option+S | Screenshot the screen and answer the question in it |
+| Ctrl+Option+R | Reset the chat (also stops a reply in progress) |
+| Ctrl+Option+Q | Quit |
+
+Drag the bar to move the window.
+
+## Privacy
+
+- Screenshots are written to a temporary file, read into memory and deleted at once. The temporary folder is also emptied when the app starts and when it quits.
+- The chat lives in memory and is gone when you reset it or quit.
+- The one file the app keeps is `settings.json` in its data folder, holding the name of the chosen model.
+- The page shown in the window has no access to Node.js or the file system, runs in Chromium's sandbox, cannot navigate anywhere, and in a built app is restricted by a content security policy to its own files.
+
+## Building an app bundle
+
 ```bash
 npm run dist
 ```
-The built app will be in the `release` folder.
 
-## 🤖 AI Provider Options
+The app is written to `release/mac-arm64/Free Cluely.app`.
 
-### Ollama (Recommended for Privacy)
-**Pros:**
-- 100% private - data never leaves your computer
-- No API costs
-- Works offline
-- Supports many models: llama3.2, codellama, mistral, etc.
+## Project layout
 
-**Setup:**
-1. Install Ollama from [ollama.ai](https://ollama.ai)
-2. Pull a model: `ollama pull llama3.2`
-3. Set environment variables as shown above
+| Path | What it is |
+|---|---|
+| `electron/main.ts` | Starts the app; shortcuts, menu-bar item, the list of things the page may ask for |
+| `electron/WindowHelper.ts` | Creates and positions the window |
+| `electron/OllamaClient.ts` | Talks to Ollama; holds the conversation |
+| `electron/ScreenshotHelper.ts` | Captures the screen with macOS `screencapture` |
+| `electron/preload.ts` | The bridge between the page and the main process |
+| `electron/config.ts` | Ollama address, default model, system prompt, shortcuts |
+| `src/App.tsx` | The page: bar, model picker, chat |
+| `scripts/dev.mjs` | What `npm start` runs |
 
-### Google Gemini
-**Pros:**
-- Latest AI technology
-- Fastest responses
-- Best accuracy for complex tasks
+## Changes from upstream
 
-**Cons:**
-- Requires API key and internet
-- Data sent to Google servers
-- Usage costs apply
+This fork is modified from Prat011/free-cluely at commit `712ddb3`.
 
-### ⚠️ Important Notes
+- Removed Google Gemini and every cloud call; Ollama on localhost is the only provider.
+- Screenshots now work on macOS and are read by the local model (upstream crashed in Ollama mode and wrote to a path that did not exist).
+- Removed the audio recording feature, which sent clips to Gemini.
+- Removed the unused Solutions and Debug screens, a starter app and a worker template.
+- Dependencies cut from 47 to 13; Electron upgraded from 33 to 45.
+- The page no longer has Node.js access; the bridge exposes named functions only.
+- Keyboard shortcuts changed so they no longer take Cmd+H, Cmd+R, Cmd+B, Cmd+Enter and Cmd+arrow keys away from other apps.
+- Google Fonts and a Google site-verification tag removed.
 
-1. **Closing the App**: 
-   - Press `Cmd + Q` (Mac) or `Ctrl + Q` (Windows/Linux) to quit
-   - Or use Activity Monitor/Task Manager to close `Interview Coder`
-   - The X button currently doesn't work (known issue)
+## Licence
 
-2. **If the app doesn't start**:
-   - Make sure no other app is using port 5180
-   - Try killing existing processes:
-     ```bash
-     # Find processes using port 5180
-     lsof -i :5180
-     # Kill them (replace [PID] with the process ID)
-     kill [PID]
-     ```
-   - For Ollama users: Make sure Ollama is running (`ollama serve`)
-
-3. **Keyboard Shortcuts**:
-   - `Cmd/Ctrl + B`: Toggle window visibility
-   - `Cmd/Ctrl + H`: Take screenshot
-   - 'Cmd/Enter': Get solution
-   - `Cmd/Ctrl + Arrow Keys`: Move window
-
-## 🔧 Troubleshooting
-
-### Windows Issues Fixed 
-- **UI not loading**: Port mismatch resolved
-- **Electron crashes**: Improved error handling  
-- **Build failures**: Production config updated
-- **Window focus problems**: Platform-specific fixes applied
-
-### Ubuntu/Linux Issues Fixed 
-- **Window interaction**: Fixed focusable settings
-- **Installation confusion**: Clear setup instructions
-- **Missing dependencies**: All requirements documented
-
-### Common Solutions
-
-#### Sharp/Python Build Errors
-If you see `gyp ERR! find Python` or Sharp build errors:
-```bash
-# Solution 1: Use prebuilt binaries
-rm -rf node_modules package-lock.json
-SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install --ignore-scripts
-npm rebuild sharp
-
-# Solution 2: Or install Python (if you prefer building from source)
-brew install python3  # macOS
-# Then run: npm install
-```
-
-#### General Installation Issues
-If you see other errors:
-1. Delete the `node_modules` folder
-2. Delete `package-lock.json` 
-3. Run `npm install` again
-4. Try running with `npm start`
-
-### Platform-Specific Notes
-- **Windows**: App now works on Windows 10/11
-- **Ubuntu/Linux**: Tested on Ubuntu 20.04+ and most Linux distros  
-- **macOS**: Native support with proper window management
-
-## Key Features
-
-### **Invisible AI Assistant**
-- Translucent, always-on-top window that's barely noticeable
-- Hide/show instantly with global hotkeys
-- Works seamlessly across all applications
-
-### **Smart Screenshot Analysis** 
-- Take screenshots of any content with `Cmd/Ctrl + H`
-- AI analyzes images, documents, presentations, or problems
-- Get instant explanations, answers, and solutions
-
-### **Audio Intelligence**
-- Process audio files and recordings
-- Real-time transcription and analysis
-- Perfect for meeting notes and content review
-
-### **Contextual Chat**
-- Chat with AI about anything you see on screen
-- Maintains conversation context
-- Ask follow-up questions for deeper insights
-
-### **Privacy-First Design**
-- **Local AI Option**: Use Ollama for 100% private processing
-- **Cloud Option**: Google Gemini for maximum performance
-- Screenshots auto-deleted after processing
-- No data tracking or storage
-
-### **Cross-Platform Support**
-- **Windows 10/11** - Full support with native performance
-- **Ubuntu/Linux** - Optimized for all major distributions  
-- **macOS** - Native window management and shortcuts
-
-## Use Cases
-
-### **Academic & Learning**
-```
-✓ Live presentation support during classes
-✓ Quick research during online exams  
-✓ Language translation and explanations
-✓ Math and science problem solving
-```
-
-### **Professional Meetings**
-```
-✓ Sales call preparation and objection handling
-✓ Technical interview coaching
-✓ Client presentation support
-✓ Real-time fact-checking and data lookup
-```
-
-### **Development & Tech**
-```
-✓ Debug error messages instantly
-✓ Code explanation and optimization
-✓ Documentation and API references
-✓ Algorithm and architecture guidance
-```
-
-## Why Choose Free Cluely?
-
-| Feature | Free Cluely | Commercial Alternatives |
-|---------|-------------|------------------------|
-| **Cost** | 100% Free | $29-99/month |
-| **Privacy** | Local AI Option | Cloud-only |
-| **Open Source** | Full transparency | Closed source |
-| **Customization** | Fully customizable | Limited options |
-| **Data Control** | You own your data | Third-party servers |
-| **Offline Mode** | Yes (with Ollama) | No |
-
-## Technical Details
-
-### **AI Models Supported**
-- **Gemini 2.0 Flash** - Latest Google AI with vision capabilities
-- **Llama 3.2** - Meta's advanced local model via Ollama
-- **CodeLlama** - Specialized coding assistance
-- **Mistral** - Lightweight, fast responses
-- **Custom Models** - Any Ollama-compatible model
-
-### **System Requirements**
-```bash
-Minimum:  4GB RAM, Dual-core CPU, 2GB storage
-Recommended: 8GB+ RAM, Quad-core CPU, 5GB+ storage
-Optimal: 16GB+ RAM for local AI models
-```
-
-## 🤝 Contributing
-
-This project welcomes contributions! While I have limited time for active maintenance, I'll review and merge quality PRs.
-
-**Ways to contribute:**
-- 🐛 Bug fixes and stability improvements
-- ✨ New features and AI model integrations  
-- 📚 Documentation and tutorial improvements
-- 🌍 Translations and internationalization
-- 🎨 UI/UX enhancements
-
-For commercial integrations or custom development, reach out on [Twitter](https://x.com/prathitjoshi_)
-
-## 📄 License
-
-ISC License - Free for personal and commercial use.
-
----
-
-**⭐ Star this repo if Free Cluely helps you succeed in meetings, interviews, or presentations!**
-
-### 🏷️ Tags
-`ai-assistant` `meeting-notes` `interview-helper` `presentation-support` `ollama` `gemini-ai` `electron-app` `cross-platform` `privacy-focused` `open-source` `local-ai` `screenshot-analysis` `academic-helper` `sales-assistant` `coding-companion`
+Apache License 2.0. See [LICENSE](LICENSE). Upstream's README and `package.json` said ISC, but the licence file it ships is Apache-2.0, and that is what applies.
