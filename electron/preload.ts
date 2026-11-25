@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron"
 
 // The complete list of things the page may ask the main process to do.
-// There is no general-purpose "call anything" function and nothing here
-// accepts a file path. The matching types are in src/api.d.ts.
+// There is no general-purpose "call anything" function. The notes functions
+// take a vault folder or file path, which the main process accepts only if
+// it matches one it listed from the vault itself. Types are in src/api.d.ts.
 
 function listen<T>(channel: string, callback: (payload: T) => void): () => void {
   const handler = (_event: unknown, payload: T) => callback(payload)
@@ -17,6 +18,12 @@ contextBridge.exposeInMainWorld("api", {
   resetChat: () => ipcRenderer.invoke("chat:reset"),
   getModels: () => ipcRenderer.invoke("models:state"),
   setModel: (name: string) => ipcRenderer.invoke("models:set", name),
+  getNotes: () => ipcRenderer.invoke("notes:state"),
+  setNoteFolder: (change: { path: string; selected: boolean }) =>
+    ipcRenderer.invoke("notes:setFolder", change),
+  setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean }) =>
+    ipcRenderer.invoke("notes:setFile", change),
+  reindexNotes: (full: boolean) => ipcRenderer.invoke("notes:reindex", full),
   resizeWindow: (size: { width: number; height: number }) =>
     ipcRenderer.invoke("window:resize", size),
   getShortcuts: () => ipcRenderer.invoke("app:shortcuts"),
@@ -27,5 +34,9 @@ contextBridge.exposeInMainWorld("api", {
   onDone: (cb: (d: unknown) => void) => listen("chat:done", cb),
   onError: (cb: (e: unknown) => void) => listen("chat:error", cb),
   onNotice: (cb: (text: unknown) => void) => listen("chat:notice", cb),
-  onReset: (cb: () => void) => listen("chat:reset", cb)
+  onReset: (cb: () => void) => listen("chat:reset", cb),
+  onUpdate: (cb: (u: unknown) => void) => listen("chat:update", cb),
+  onSources: (cb: (s: unknown) => void) => listen("chat:sources", cb),
+  onNotesProgress: (cb: (p: unknown) => void) => listen("notes:progress", cb),
+  onNotesChanged: (cb: () => void) => listen("notes:changed", cb)
 })

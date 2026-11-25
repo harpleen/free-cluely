@@ -1,6 +1,9 @@
 # Packaged app output
 release/
 
+# Search index built from private notes. Never commit it.
+.index/
+
 # Logs
 logs
 *.log

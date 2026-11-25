@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
-import type { ChatMessage, ModelState, Shortcuts } from "./api"
+import type { ChatMessage, ModelState, NotesState, Shortcuts, Source } from "./api"
+
+// "Career/My CV.docx" -> "My CV"
+const fileTitle = (file: string) => file.split("/").pop()!.replace(/\.[^.]+$/, "")
+
+// One line per note used: "My CV (whole file)", "Interview stories: Leading".
+function sourceLabel(source: Source): string {
+  if (source.pinned) return `${fileTitle(source.file)} (whole file)`
+  const heading = source.heading.split(" > ").pop()
+  return heading ? `${fileTitle(source.file)}: ${heading}` : fileTitle(source.file)
+}
 
 // "Control+Alt+S" -> "⌃⌥S", the way macOS writes shortcuts.
 function keys(shortcut: string | undefined): string {
@@ -21,6 +31,9 @@ export default function App() {
   const [shortcuts, setShortcuts] = useState<Shortcuts>()
   const [models, setModels] = useState<ModelState>()
   const [showModels, setShowModels] = useState(false)
+  const [notes, setNotes] = useState<NotesState>()
+  const [showNotes, setShowNotes] = useState(false)
+  const [progress, setProgress] = useState("")
 
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -29,11 +42,13 @@ export default function App() {
   const busy = messages.some((m) => m.pending)
 
   const refreshModels = () => window.api.getModels().then(setModels)
+  const refreshNotes = () => window.api.getNotes().then(setNotes)
 
-  // Load the shortcuts and the model list once, and listen for chat events.
+  // Load the shortcuts, models and notes once, and listen for events.
   useEffect(() => {
     window.api.getShortcuts().then(setShortcuts)
     refreshModels()
+    refreshNotes()
 
     const update = (id: string, change: (m: ChatMessage) => ChatMessage) =>
       setMessages((all) => all.map((m) => (m.id === id ? change(m) : m)))
@@ -51,6 +66,15 @@ export default function App() {
       window.api.onReset(() => {
         setMessages([])
         refreshModels()
+      }),
+      window.api.onUpdate(({ id, text }) => update(id, (m) => ({ ...m, text }))),
+      window.api.onSources(({ id, sources }) => update(id, (m) => ({ ...m, sources }))),
+      window.api.onNotesProgress(({ done, total, file }) =>
+        setProgress(done < total ? `Indexing ${done + 1} of ${total}: ${fileTitle(file)}` : "")
+      ),
+      window.api.onNotesChanged(() => {
+        setProgress("")
+        refreshNotes()
       })
     ]
     return () => stop.forEach((off) => off())
@@ -101,7 +125,10 @@ export default function App() {
           Screenshot <span className="text-white/60">{keys(shortcuts?.screenshot)}</span>
         </span>
         <span className="flex-1" />
-        <button className={barButton} type="button" onClick={() => { setShowModels(!showModels); refreshModels() }}>
+        <button className={barButton} type="button" onClick={() => { setShowNotes(!showNotes); setShowModels(false); refreshNotes() }}>
+          Notes
+        </button>
+        <button className={barButton} type="button" onClick={() => { setShowModels(!showModels); setShowNotes(false); refreshModels() }}>
           Models
         </button>
         <button className={barButton} type="button" title={keys(shortcuts?.resetChat)} onClick={() => window.api.resetChat()}>
@@ -154,6 +181,82 @@ export default function App() {
         </div>
       )}
 
+      {/* Notes: which vault folders and files the answers may draw on */}
+      {showNotes && notes && (
+        <div className="mt-2 p-3 liquid-glass chat-container text-xs text-gray-800 space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="font-semibold flex-1">
+              Your notes: {notes.index.files} files, {notes.index.chunks} passages
+            </div>
+            <button
+              type="button"
+              className="px-2 py-1 rounded bg-gray-700/85 hover:bg-gray-800/85 text-white disabled:opacity-50"
+              disabled={notes.working || !!progress}
+              title="Throws the index away and builds it again from the files"
+              onClick={() => window.api.reindexNotes(true)}
+            >
+              Rebuild index
+            </button>
+          </div>
+          <div className="text-gray-600 h-4 truncate">
+            {progress ||
+              (notes.index.updated
+                ? `Read-only. Last indexed ${new Date(notes.index.updated).toLocaleString()}.`
+                : "Not indexed yet.")}
+          </div>
+
+          <div className="font-semibold">Files in the ticked folders</div>
+          <div className="max-h-40 overflow-y-auto rounded bg-white/50 border border-white/60 p-1 space-y-0.5">
+            {notes.files.length === 0 && <div className="text-gray-600 p-1">No folder is ticked.</div>}
+            {notes.files.map((f) => (
+              <div key={f.path} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={f.included}
+                  title="Include this file"
+                  onChange={(e) => window.api.setNoteFile({ path: f.path, included: e.target.checked }).then(refreshNotes)}
+                />
+                <span className={`flex-1 truncate ${f.included ? "" : "text-gray-500 line-through"}`} title={f.path}>
+                  {fileTitle(f.path)}
+                </span>
+                {f.included && <span className="text-gray-500">{f.passages}</span>}
+                <button
+                  type="button"
+                  disabled={!f.included}
+                  title="Always include: send this whole file with every question"
+                  className={`px-1.5 rounded border disabled:opacity-30 ${
+                    f.pinned ? "bg-amber-300 border-amber-400 text-amber-900" : "bg-white/60 border-white/60 text-gray-600"
+                  }`}
+                  onClick={() => window.api.setNoteFile({ path: f.path, pinned: !f.pinned }).then(refreshNotes)}
+                >
+                  {f.pinned ? "Always" : "Pin"}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="font-semibold">Vault folders</div>
+          <div className="max-h-32 overflow-y-auto rounded bg-white/50 border border-white/60 p-1 space-y-0.5">
+            {notes.folders.map((f) => (
+              <label key={f.path} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={f.selected}
+                  onChange={(e) => window.api.setNoteFolder({ path: f.path, selected: e.target.checked }).then(refreshNotes)}
+                />
+                <span className="flex-1 truncate" title={f.path}>
+                  {f.path || "(top level)"}
+                </span>
+                <span className="text-gray-500">{f.files}</span>
+              </label>
+            ))}
+          </div>
+          <div className="text-gray-600">
+            A folder means the files directly in it, not its subfolders. Word and Markdown files are read; PDFs are not.
+          </div>
+        </div>
+      )}
+
       {/* Chat */}
       <div className="mt-2 liquid-glass chat-container p-3 flex flex-col">
         <div
@@ -198,6 +301,11 @@ export default function App() {
                       )
                     ) : (
                       m.text
+                    )}
+                    {m.role === "assistant" && m.sources && m.sources.length > 0 && (
+                      <div className="mt-1.5 pt-1 border-t border-gray-300/70 text-[10px] text-gray-500">
+                        From your notes: {m.sources.map(sourceLabel).join(" · ")}
+                      </div>
                     )}
                   </div>
                 </div>

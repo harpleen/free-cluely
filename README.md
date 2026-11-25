@@ -9,13 +9,35 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 - **Chat.** Type a question; the reply streams in and is shown as formatted text. The conversation is remembered until you reset it.
 - **Screenshot a question.** Press Ctrl+Option+S. The app captures the main screen, sends the image to the local model and shows the answer.
 - **Choose the model.** The Models button lists whatever is installed in Ollama.
+- **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
 
 ## What it does not do
 
 - No cloud models and no API keys. The only network address the app talks to is Ollama on `127.0.0.1:11434`, and that address is fixed in the code.
 - No audio, recording or transcription.
 - No telemetry, analytics or update checks.
-- It does not answer from your own notes yet. That is the next phase.
+- It never writes to the vault.
+
+## Your notes
+
+The Notes button opens a panel where you choose what the answers may draw on.
+
+- **Vault folders.** Tick a folder to include the files directly inside it (not its subfolders). Markdown, plain text and Word files are read; PDFs are not.
+- **Files.** Untick a file to leave it out. Logs and trackers are worth leaving out: they crowd the search without saying anything about you.
+- **Pin.** A pinned file, such as a CV, is sent to the model in full with every question about you. Other files are searched, and the three closest passages are sent.
+- **Rebuild index.** Throws the index away and builds it again. Otherwise only changed files are re-read, when the app starts or when you change a tick.
+
+How it works: each file is split into passages by heading, and each passage is turned into a list of numbers by a small local model (`nomic-embed-text`). A question is turned into numbers the same way, and the passages whose numbers are closest are the ones sent. A question gets your notes only if it contains "you", "your", "I" or "my"; a coding or general-knowledge question is answered without them.
+
+The index is stored in `.index/` in this folder, which git ignores. It contains the text of your notes, so do not share it. The vault path is set in `electron/config.ts`; your choices are saved in `~/Library/Application Support/free-cluely/settings.json`.
+
+**Check the answers against your notes.** A small model follows "use only the notes" imperfectly. In testing with `gemma3:4b` it usually copied grades, dates and figures correctly, but it also invented a length of service, merged two separate stories into one, and attached a project to the wrong employer. The line under each answer shows which notes to check.
+
+Setup needs one more model:
+
+```bash
+ollama pull nomic-embed-text
+```
 
 ## Visibility
 
@@ -62,7 +84,7 @@ The first screenshot makes macOS ask for Screen Recording permission. Allow it u
 | Keys | Action |
 |---|---|
 | Ctrl+Option+Space | Show or hide the window |
-| Ctrl+Option+S | Screenshot the screen and answer the question in it |
+| Ctrl+Option+S | Screenshot the screen, read the question in it, and answer it |
 | Ctrl+Option+R | Reset the chat (also stops a reply in progress) |
 | Ctrl+Option+Q | Quit |
 
@@ -91,6 +113,7 @@ The app is written to `release/mac-arm64/Free Cluely.app`.
 | `electron/WindowHelper.ts` | Creates and positions the window |
 | `electron/OllamaClient.ts` | Talks to Ollama; holds the conversation |
 | `electron/ScreenshotHelper.ts` | Captures the screen with macOS `screencapture` |
+| `electron/NotesIndex.ts` | Reads the chosen vault folders, builds the search index, finds passages for a question |
 | `electron/preload.ts` | The bridge between the page and the main process |
 | `electron/config.ts` | Ollama address, default model, system prompt, shortcuts |
 | `src/App.tsx` | The page: bar, model picker, chat |

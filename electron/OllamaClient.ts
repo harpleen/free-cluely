@@ -1,4 +1,4 @@
-import { OLLAMA_URL, SYSTEM_PROMPT } from "./config"
+import { NOTES_PROMPT, OLLAMA_URL, SYSTEM_PROMPT, TRANSCRIBE_PROMPT } from "./config"
 
 interface ChatMessage {
   role: "user" | "assistant"
@@ -60,12 +60,51 @@ export class OllamaClient {
     }
   }
 
-  // Sends one user turn (text, optionally with a screenshot) and calls
-  // onChunk with each piece of the reply as the model writes it.
+  // Reads the question out of a screenshot. A one-off request: it is not
+  // added to the conversation.
+  async transcribe(image: string): Promise<string> {
+    if (this.controller) throw new Error("Still answering the last question.")
+    this.controller = new AbortController()
+    try {
+      const response = await fetch(`${OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: this.controller.signal,
+        body: JSON.stringify({
+          model: this.model,
+          stream: false,
+          options: { temperature: 0 },
+          messages: [{ role: "user", content: TRANSCRIBE_PROMPT, images: [image] }]
+        })
+      })
+      if (response.status === 404) {
+        throw new Error(`The model "${this.model}" is not installed. Run \`ollama pull ${this.model}\` in a terminal.`)
+      }
+      if (!response.ok) throw new Error(`Ollama returned an error (${response.status}).`)
+      const data = (await response.json()) as { message?: { content?: string } }
+      return (data.message?.content ?? "").trim()
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error("Ollama is not running. Run `brew services start ollama` in a terminal, then try again.")
+      }
+      throw error
+    } finally {
+      this.controller = null
+    }
+  }
+
+  // Sends one user turn and calls onChunk with each piece of the reply as
+  // the model writes it. Notes from the user's own files come in two parts:
+  // - `pinned` (for example a CV) is added to the system prompt. It is the
+  //   same for every question, so Ollama can reuse its work on it.
+  // - `passages` (the search results for this question) go with this turn
+  //   only and are not kept in the conversation, so the context does not
+  //   fill up with old passages.
   async send(
     text: string,
     image: string | undefined,
-    onChunk: (piece: string) => void
+    onChunk: (piece: string) => void,
+    notes: { pinned?: string; passages?: string } = {}
   ): Promise<string> {
     if (this.controller) {
       throw new Error("Still answering the last question.")
@@ -91,16 +130,25 @@ export class OllamaClient {
           body: JSON.stringify({
             model: this.model,
             stream: true,
+            // A low temperature keeps the model close to the notes.
+            options: { num_ctx: 8192, temperature: 0.2 },
             messages: [
-              { role: "system", content: SYSTEM_PROMPT },
-              ...this.history
+              {
+                role: "system",
+                content:
+                  notes.pinned || notes.passages
+                    ? `${NOTES_PROMPT}${notes.pinned ? "\n\n" + notes.pinned : ""}`
+                    : SYSTEM_PROMPT
+              },
+              ...this.history.slice(0, -1),
+              notes.passages ? { ...turn, content: `${notes.passages}\n\nQuestion: ${text}` } : turn
             ]
           })
         })
       } catch (error) {
         if (this.controller.signal.aborted) throw new Error("Cancelled.")
         throw new Error(
-          "Ollama is not running. Open the Ollama app, or run `ollama serve` in a terminal, then try again."
+          "Ollama is not running. Run `brew services start ollama` in a terminal, then try again."
         )
       }
 

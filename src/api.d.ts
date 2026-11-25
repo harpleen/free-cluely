@@ -1,5 +1,11 @@
 // The functions electron/preload.ts exposes to the page as window.api.
 
+export interface Source {
+  file: string // path relative to the vault
+  heading: string
+  pinned: boolean
+}
+
 export interface ChatMessage {
   id: string
   role: "user" | "assistant" | "notice"
@@ -7,12 +13,21 @@ export interface ChatMessage {
   preview?: string
   pending?: boolean
   failed?: boolean
+  sources?: Source[]
 }
 
 export interface ModelState {
   running: boolean
   installed: string[]
   current: string
+}
+
+export interface NotesState {
+  vault: string
+  index: { dir: string; files: number; chunks: number; updated: string | null }
+  working: boolean
+  folders: { path: string; files: number; selected: boolean }[]
+  files: { path: string; passages: number; included: boolean; pinned: boolean }[]
 }
 
 export interface Shortcuts {
@@ -31,6 +46,10 @@ declare global {
       resetChat: () => Promise<void>
       getModels: () => Promise<ModelState>
       setModel: (name: string) => Promise<{ ok: boolean; error?: string }>
+      getNotes: () => Promise<NotesState>
+      setNoteFolder: (change: { path: string; selected: boolean }) => Promise<void>
+      setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean }) => Promise<void>
+      reindexNotes: (full: boolean) => Promise<void>
       resizeWindow: (size: { width: number; height: number }) => Promise<void>
       getShortcuts: () => Promise<Shortcuts>
       quit: () => Promise<void>
@@ -41,6 +60,10 @@ declare global {
       onError: (cb: (failure: { id: string; error: string }) => void) => Unsubscribe
       onNotice: (cb: (text: string) => void) => Unsubscribe
       onReset: (cb: () => void) => Unsubscribe
+      onUpdate: (cb: (update: { id: string; text: string }) => void) => Unsubscribe
+      onSources: (cb: (found: { id: string; sources: Source[] }) => void) => Unsubscribe
+      onNotesProgress: (cb: (progress: { done: number; total: number; file: string }) => void) => Unsubscribe
+      onNotesChanged: (cb: () => void) => Unsubscribe
     }
   }
 }
