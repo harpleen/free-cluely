@@ -1,0 +1,48 @@
+{
+  "name": "free-cluely",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local interview-practice overlay. Ollama only; no cloud calls.",
+  "license": "Apache-2.0",
+  "main": "./dist-electron/main.js",
+  "scripts": {
+    "start": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
+    "build": "rm -rf dist dist-electron && tsc -p electron/tsconfig.json && vite build",
+    "dist": "npm run build && electron-builder --mac --arm64"
+  },
+  "build": {
+    "appId": "local.free-cluely",
+    "productName": "Free Cluely",
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": "dir",
+      "identity": "-"
+    }
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.7.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^3.4.19",
+    "typescript": "~5.9.0",
+    "vite": "^8.3.8"
+  }
+}

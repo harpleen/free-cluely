@@ -1,3 +1,6 @@
+# Packaged app output
+release/
+
 # Logs
 logs
 *.log
