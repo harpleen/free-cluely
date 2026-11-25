@@ -58,25 +58,44 @@ interface Source {
 // pinned files in full, then the best-matching passages from the rest.
 async function gatherNotes(
   question: string
-): Promise<{ pinned?: string; passages?: string; sources: Source[] } | null> {
+): Promise<{ voice?: string; pinned?: string; passages?: string; sources: Source[] } | null> {
   if (!PERSONAL_QUESTION.test(question)) return null
   const pinnedFiles = settings.pinned
+  const voiceFiles = settings.voice
   const whole = notes.pinnedText(pinnedFiles)
-  const hits = await notes.search(question, RETRIEVE_COUNT, pinnedFiles)
+  // The voice file is rules for wording, not facts: it is never searched
+  // and never listed as a source.
+  const hits = await notes.search(question, RETRIEVE_COUNT, [...pinnedFiles, ...voiceFiles])
   if (whole.length === 0 && hits.length === 0) return null
+  const { voice, pinned } = fixedNotes()
 
   const sources: Source[] = [
     ...whole.map((p) => ({ file: p.file, heading: "", pinned: true })),
     ...hits.map((h) => ({ file: h.file, heading: h.heading, pinned: false }))
   ]
-  const pinned = whole.length
-    ? "The user's pinned notes:\n\n" + whole.map((p) => `--- ${title(p.file)} ---\n${p.text}`).join("\n\n")
-    : undefined
   const passages = hits.length
     ? "Passages from the user's notes that may be relevant:\n\n" +
       hits.map((h) => `--- ${title(h.file)}${h.heading ? " - " + h.heading : ""} ---\n${h.text}`).join("\n\n")
     : undefined
-  return { pinned, passages, sources }
+  return { voice, pinned, passages, sources }
+}
+
+// The parts of the notes that go with every question: the voice file(s)
+// and the pinned file(s), as text.
+function fixedNotes(): { voice?: string; pinned?: string } {
+  const whole = notes.pinnedText(settings.pinned)
+  const style = notes.pinnedText(settings.voice)
+  return {
+    voice: style.length ? style.map((s) => s.text).join("\n\n") : undefined,
+    pinned: whole.length
+      ? "The user's pinned notes:\n\n" + whole.map((p) => `--- ${title(p.file)} ---\n${p.text}`).join("\n\n")
+      : undefined
+  }
+}
+
+// Gets the model to read the fixed notes ahead of the first question.
+function warmModel(): void {
+  if (!busy) void ollama.warm(fixedNotes())
 }
 
 async function reindex(full = false): Promise<void> {
@@ -92,6 +111,8 @@ async function reindex(full = false): Promise<void> {
     toPage("chat:notice", `Indexing failed: ${message(error)}`)
   }
   toPage("notes:changed")
+  // The fixed notes may have changed: have the model read them again now.
+  warmModel()
 }
 
 async function notesState() {
@@ -101,6 +122,7 @@ async function notesState() {
   const counts = notes.passageCounts()
   const skip = settings.skip
   const pinned = settings.pinned
+  const voice = settings.voice
   return {
     vault: VAULT_DIR,
     index: notes.stats(),
@@ -110,7 +132,8 @@ async function notesState() {
       path: file,
       passages: counts[file] ?? 0,
       included: !isSkipped(file, skip),
-      pinned: pinned.includes(file)
+      pinned: pinned.includes(file),
+      voice: voice.includes(file)
     }))
   }
 }
@@ -130,6 +153,7 @@ async function answer(question: string): Promise<void> {
     }
     if (found) toPage("chat:sources", { id, sources: found.sources })
     await ollama.send(question, undefined, (piece) => toPage("chat:chunk", { id, piece }), {
+      voice: found?.voice,
       pinned: found?.pinned,
       passages: found?.passages
     })
@@ -236,6 +260,7 @@ function registerIpc(): void {
     ollama.setModel(name)
     settings.model = name
     toPage("chat:reset")
+    warmModel()
     return { ok: true }
   })
 
@@ -249,14 +274,16 @@ function registerIpc(): void {
     if (selected) folders.push(folder)
     settings.folders = folders
     settings.pinned = settings.pinned.filter((p) => folders.includes(path.dirname(p)))
+    settings.voice = settings.voice.filter((p) => folders.includes(path.dirname(p)))
     void reindex()
   })
 
   ipcMain.handle("notes:setFile", async (_event, change: unknown) => {
-    const { path: file, included, pinned } = (change ?? {}) as {
+    const { path: file, included, pinned, voice } = (change ?? {}) as {
       path?: unknown
       included?: unknown
       pinned?: unknown
+      voice?: unknown
     }
     const listed = [...(await notes.listFiles(settings.folders)).keys()]
     if (typeof file !== "string" || !listed.includes(file)) return
@@ -275,14 +302,23 @@ function registerIpc(): void {
       } else if (!isSkipped(file, skip)) {
         skip.push(file)
         settings.pinned = settings.pinned.filter((p) => p !== file)
+        settings.voice = settings.voice.filter((p) => p !== file)
       }
       settings.skip = skip
     }
 
+    // A file is facts (pinned) or style (voice), never both.
     if (typeof pinned === "boolean" && !isSkipped(file, settings.skip)) {
       const list = settings.pinned.filter((p) => p !== file)
       if (pinned) list.push(file)
       settings.pinned = list
+      if (pinned) settings.voice = settings.voice.filter((p) => p !== file)
+    }
+    if (typeof voice === "boolean" && !isSkipped(file, settings.skip)) {
+      const list = settings.voice.filter((p) => p !== file)
+      if (voice) list.push(file)
+      settings.voice = list
+      if (voice) settings.pinned = settings.pinned.filter((p) => p !== file)
     }
     void reindex()
   })

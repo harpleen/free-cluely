@@ -11,6 +11,9 @@ interface SettingsData {
   skip: string[]
   // Files sent to the model in full with every question, such as a CV.
   pinned: string[]
+  // Files describing how the user speaks. Sent in full as the rules for
+  // wording an answer; never used as a source of facts.
+  voice: string[]
 }
 
 const isStringList = (value: unknown): value is string[] =>
@@ -24,7 +27,8 @@ export class Settings {
     model: DEFAULT_MODEL,
     folders: [...DEFAULT_FOLDERS],
     skip: [],
-    pinned: []
+    pinned: [],
+    voice: []
   }
 
   constructor() {
@@ -34,6 +38,7 @@ export class Settings {
       if (isStringList(saved.folders)) this.data.folders = saved.folders
       if (isStringList(saved.skip)) this.data.skip = saved.skip
       if (isStringList(saved.pinned)) this.data.pinned = saved.pinned
+      if (isStringList(saved.voice)) this.data.voice = saved.voice
     } catch {
       // No settings file yet: keep the defaults.
     }
@@ -68,6 +73,14 @@ export class Settings {
   }
   set pinned(list: string[]) {
     this.data.pinned = [...list]
+    this.save()
+  }
+
+  get voice(): string[] {
+    return [...this.data.voice]
+  }
+  set voice(list: string[]) {
+    this.data.voice = [...list]
     this.save()
   }
 

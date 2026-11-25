@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld("api", {
   getNotes: () => ipcRenderer.invoke("notes:state"),
   setNoteFolder: (change: { path: string; selected: boolean }) =>
     ipcRenderer.invoke("notes:setFolder", change),
-  setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean }) =>
+  setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean; voice?: boolean }) =>
     ipcRenderer.invoke("notes:setFile", change),
   reindexNotes: (full: boolean) => ipcRenderer.invoke("notes:reindex", full),
   resizeWindow: (size: { width: number; height: number }) =>

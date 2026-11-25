@@ -1,4 +1,9 @@
-import { NOTES_PROMPT, OLLAMA_URL, SYSTEM_PROMPT, TRANSCRIBE_PROMPT } from "./config"
+import { NOTES_PROMPT, OLLAMA_URL, SYSTEM_PROMPT, TRANSCRIBE_PROMPT, VOICE_INTRO } from "./config"
+
+// How long Ollama keeps the model in memory after a request. Its default
+// is five minutes; a practice session has longer pauses than that, and a
+// reload costs the model everything it had read.
+const KEEP_ALIVE = "30m"
 
 interface ChatMessage {
   role: "user" | "assistant"
@@ -84,6 +89,47 @@ export class OllamaClient {
     }
   }
 
+  // The fixed start of every prompt about the user: rules, then how the
+  // user speaks, then their pinned notes. It is the same for every
+  // question, so the model can reuse its reading of it.
+  private systemFor(notes: { voice?: string; pinned?: string; passages?: string }): string {
+    if (!notes.pinned && !notes.passages) return SYSTEM_PROMPT
+    return [NOTES_PROMPT, notes.voice ? `${VOICE_INTRO}\n\n${notes.voice}` : "", notes.pinned ?? ""]
+      .filter(Boolean)
+      .join("\n\n")
+  }
+
+  // Has the model read the fixed start of the prompt before the first
+  // question arrives. Reading it takes around 20 seconds on an 8 GB M1;
+  // done here, at start-up, that wait is not added to an answer. It also
+  // leaves the model with a saved point inside the fixed text to resume
+  // from, whatever passages the next question brings.
+  async warm(notes: { voice?: string; pinned?: string }): Promise<void> {
+    if (this.controller || !notes.pinned) return
+    try {
+      const extra = await this.extraOptions()
+      await fetch(`${OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(120000),
+        body: JSON.stringify({
+          model: this.model,
+          ...extra,
+          stream: false,
+          keep_alive: KEEP_ALIVE,
+          options: { num_ctx: 8192, temperature: 0.2, num_predict: 1 },
+          messages: [
+            { role: "system", content: this.systemFor(notes) },
+            { role: "user", content: "Ready?" }
+          ]
+        })
+      })
+    } catch {
+      // Warming is an optimisation. If Ollama is down, the first real
+      // question reports it.
+    }
+  }
+
   // Reads the question out of a screenshot. A one-off request: it is not
   // added to the conversation.
   async transcribe(image: string): Promise<string> {
@@ -99,6 +145,7 @@ export class OllamaClient {
           model: this.model,
           ...extra,
           stream: false,
+          keep_alive: KEEP_ALIVE,
           // Same context size as send(): a different one would make Ollama
           // reload the model between reading a screenshot and answering.
           options: { num_ctx: 8192, temperature: 0 },
@@ -132,7 +179,7 @@ export class OllamaClient {
     text: string,
     image: string | undefined,
     onChunk: (piece: string) => void,
-    notes: { pinned?: string; passages?: string } = {}
+    notes: { voice?: string; pinned?: string; passages?: string } = {}
   ): Promise<string> {
     if (this.controller) {
       throw new Error("Still answering the last question.")
@@ -161,15 +208,10 @@ export class OllamaClient {
             ...extra,
             stream: true,
             // A low temperature keeps the model close to the notes.
+            keep_alive: KEEP_ALIVE,
             options: { num_ctx: 8192, temperature: 0.2 },
             messages: [
-              {
-                role: "system",
-                content:
-                  notes.pinned || notes.passages
-                    ? `${NOTES_PROMPT}${notes.pinned ? "\n\n" + notes.pinned : ""}`
-                    : SYSTEM_PROMPT
-              },
+              { role: "system", content: this.systemFor(notes) },
               ...this.history.slice(0, -1),
               notes.passages ? { ...turn, content: `${notes.passages}\n\nQuestion: ${text}` } : turn
             ]

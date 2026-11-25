@@ -25,7 +25,12 @@ The Notes button opens a panel where you choose what the answers may draw on.
 - **Vault folders.** Tick a folder to include the files directly inside it (not its subfolders). Markdown, plain text and Word files are read; PDFs are not.
 - **Files.** Untick a file to leave it out. Logs and trackers are worth leaving out: they crowd the search without saying anything about you.
 - **Pin.** A pinned file, such as a CV, is sent to the model in full with every question about you. Other files are searched, and the three closest passages are sent.
+- **Voice.** A file marked Voice describes how you speak: your openers, your connectors, how long your answers run. It is sent with every question about you as the rules for wording the answer, and is never used for facts. Keep it short, around a dozen rules and one example. A long style note with raw transcripts makes a small model copy the habits you wanted to lose, and every line adds to the wait.
 - **Rebuild index.** Throws the index away and builds it again. Otherwise only changed files are re-read, when the app starts or when you change a tick.
+
+**Prepared answers.** A note of questions and answers written as a bold question on its own line (`**Why energy?**`) followed by the answer is split one question per passage. When a question matches a passage's heading, that passage is favoured, and the model is told to give your prepared answer close to its wording rather than write a new one.
+
+**Start-up.** When the app starts, the model reads the fixed part of the prompt (the rules, the Voice file and the pinned files) once. This takes around 20 seconds and means a question asked after that starts in 5 to 14 seconds instead of up to 40.
 
 How it works: each file is split into passages by heading, and each passage is turned into a list of numbers by a small local model (`nomic-embed-text`). A question is turned into numbers the same way, and the passages whose numbers are closest are the ones sent. A question gets your notes only if it contains "you", "your", "I" or "my"; a coding or general-knowledge question is answered without them.
 

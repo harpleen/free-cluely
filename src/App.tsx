@@ -231,6 +231,17 @@ export default function App() {
                 >
                   {f.pinned ? "Always" : "Pin"}
                 </button>
+                <button
+                  type="button"
+                  disabled={!f.included}
+                  title="Voice: a note on how you speak. Answers about you are worded by its rules; it is not used for facts"
+                  className={`px-1.5 rounded border disabled:opacity-30 ${
+                    f.voice ? "bg-sky-300 border-sky-400 text-sky-900" : "bg-white/60 border-white/60 text-gray-600"
+                  }`}
+                  onClick={() => window.api.setNoteFile({ path: f.path, voice: !f.voice }).then(refreshNotes)}
+                >
+                  Voice
+                </button>
               </div>
             ))}
           </div>

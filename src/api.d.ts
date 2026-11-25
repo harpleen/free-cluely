@@ -27,7 +27,7 @@ export interface NotesState {
   index: { dir: string; files: number; chunks: number; updated: string | null }
   working: boolean
   folders: { path: string; files: number; selected: boolean }[]
-  files: { path: string; passages: number; included: boolean; pinned: boolean }[]
+  files: { path: string; passages: number; included: boolean; pinned: boolean; voice: boolean }[]
 }
 
 export interface Shortcuts {
@@ -48,7 +48,7 @@ declare global {
       setModel: (name: string) => Promise<{ ok: boolean; error?: string }>
       getNotes: () => Promise<NotesState>
       setNoteFolder: (change: { path: string; selected: boolean }) => Promise<void>
-      setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean }) => Promise<void>
+      setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean; voice?: boolean }) => Promise<void>
       reindexNotes: (full: boolean) => Promise<void>
       resizeWindow: (size: { width: number; height: number }) => Promise<void>
       getShortcuts: () => Promise<Shortcuts>

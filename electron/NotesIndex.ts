@@ -30,8 +30,12 @@ interface StoredFile {
   chunks: StoredChunk[]
 }
 
+// Raised whenever the way files are split changes, so that an index built
+// the old way is rebuilt instead of being mixed with new passages.
+const INDEX_VERSION = 2
+
 interface IndexData {
-  version: 1
+  version: number
   model: string
   updated: string | null
   files: Record<string, StoredFile> // key: path relative to the vault
@@ -57,7 +61,7 @@ interface LoadedChunk {
 }
 
 function emptyIndex(): IndexData {
-  return { version: 1, model: EMBED_MODEL, updated: null, files: {} }
+  return { version: INDEX_VERSION, model: EMBED_MODEL, updated: null, files: {} }
 }
 
 function isIndexable(name: string): boolean {
@@ -130,10 +134,18 @@ function chunk(text: string, isMarkdown: boolean): { heading: string; text: stri
 
   for (const line of body.split("\n")) {
     const md = isMarkdown ? /^(#{1,6})\s+(.*)$/.exec(line) : null
+    // A line that is bold from end to end works as a heading too. Notes of
+    // prepared interview answers are written this way: "**Why energy?**"
+    // followed by the answer, so each question becomes its own passage.
+    const bold = isMarkdown ? /^\*\*([^*]+)\*\*\s*$/.exec(line.trim()) : null
     const caps = !isMarkdown && /^[A-Z][A-Z &/,-]{3,48}$/.test(line.trim())
     if (md) {
       trail.length = md[1].length - 1
       trail[md[1].length - 1] = md[2].trim()
+      sections.push({ heading: trail.filter(Boolean).join(" > "), lines: [] })
+    } else if (bold) {
+      trail.length = 6
+      trail[6] = bold[1].trim()
       sections.push({ heading: trail.filter(Boolean).join(" > "), lines: [] })
     } else if (caps) {
       sections.push({ heading: line.trim(), lines: [] })
@@ -190,6 +202,21 @@ const decode = (s: string) => {
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
 
+// The words of a question or heading that carry its subject: "Tell me
+// about yourself" -> {yourself}; "Why energy?" -> {energy}.
+const COMMON = new Set(
+  "a an the of to in on for and or but is are was were be been do does did have has had you your yours i me my we us our it this that as by from with at what why how when where which who tell about time give describe example question questions".split(
+    " "
+  )
+)
+const keywords = (text: string) =>
+  new Set((text.toLowerCase().match(/[a-z][a-z0-9-]*/g) ?? []).filter((w) => !COMMON.has(w)))
+
+// Similarity scores here run from about 0.5 (unrelated) to 0.75 (close),
+// so 0.15 is enough to lift an exact heading match to the top without
+// letting a one-word overlap outrank a clearly closer passage.
+const HEADING_BOOST = 0.15
+
 // True when two passages are nearly the same text, such as one CV bullet
 // repeated across four versions of the CV.
 function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
@@ -214,7 +241,7 @@ export class NotesIndex {
     this.file = path.join(dir, "index.json")
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8")) as IndexData
-      if (saved.version === 1 && saved.model === EMBED_MODEL) this.data = saved
+      if (saved.version === INDEX_VERSION && saved.model === EMBED_MODEL) this.data = saved
     } catch {
       // No index yet, or one from another model: start empty.
     }
@@ -370,7 +397,7 @@ export class NotesIndex {
 
   // The whole text of the pinned files, as indexed, for sending with every
   // question. Capped so a large file cannot fill the model's context.
-  pinnedText(pinned: string[], maxChars = 6000): { file: string; text: string }[] {
+  pinnedText(pinned: string[], maxChars = 8000): { file: string; text: string }[] {
     const out: { file: string; text: string }[] = []
     let room = maxChars
     for (const file of pinned) {
@@ -393,9 +420,20 @@ export class NotesIndex {
     const pool = this.chunks.filter((c) => !pinned.includes(c.file))
     if (pool.length === 0) return []
     const [query] = await embed([`search_query: ${question}`])
+    const asked = keywords(question)
     const scored = pool.map((c) => {
       let score = 0
       for (let i = 0; i < query.length; i++) score += query[i] * c.vector[i]
+      // Closeness in meaning alone can miss the obvious: a passage whose
+      // heading IS the question ("Tell me about yourself"). So a passage
+      // gains up to HEADING_BOOST by how much of its own heading's key
+      // words appear in the question.
+      const heading = keywords(c.heading.split(" > ").pop() ?? "")
+      if (heading.size > 0) {
+        let shared = 0
+        for (const w of heading) if (asked.has(w)) shared++
+        score += HEADING_BOOST * (shared / heading.size)
+      }
       return { c, score }
     })
     scored.sort((a, b) => b.score - a.score)
