@@ -20,6 +20,30 @@ export class OllamaClient {
 
   setModel(name: string): void {
     this.model = name
+    this.thinking = undefined
+  }
+
+  // Some models reason privately before answering unless told not to. That
+  // can add tens of seconds on a small machine, so it is switched off for
+  // models that have the option. Models without it must not be sent the
+  // setting at all, so the model is asked what it supports, once.
+  private thinking: boolean | undefined
+  private async extraOptions(): Promise<{ think?: false }> {
+    if (this.thinking === undefined) {
+      try {
+        const response = await fetch(`${OLLAMA_URL}/api/show`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: this.model }),
+          signal: AbortSignal.timeout(5000)
+        })
+        const data = (await response.json()) as { capabilities?: string[] }
+        this.thinking = (data.capabilities ?? []).includes("thinking")
+      } catch {
+        return {} // Ollama unreachable: the request itself will report it.
+      }
+    }
+    return this.thinking ? { think: false } : {}
   }
 
   isBusy(): boolean {
@@ -66,14 +90,18 @@ export class OllamaClient {
     if (this.controller) throw new Error("Still answering the last question.")
     this.controller = new AbortController()
     try {
+      const extra = await this.extraOptions()
       const response = await fetch(`${OLLAMA_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: this.controller.signal,
         body: JSON.stringify({
           model: this.model,
+          ...extra,
           stream: false,
-          options: { temperature: 0 },
+          // Same context size as send(): a different one would make Ollama
+          // reload the model between reading a screenshot and answering.
+          options: { num_ctx: 8192, temperature: 0 },
           messages: [{ role: "user", content: TRANSCRIBE_PROMPT, images: [image] }]
         })
       })
@@ -121,6 +149,7 @@ export class OllamaClient {
     this.controller = new AbortController()
     let reply = ""
     try {
+      const extra = await this.extraOptions()
       let response: Response
       try {
         response = await fetch(`${OLLAMA_URL}/api/chat`, {
@@ -129,6 +158,7 @@ export class OllamaClient {
           signal: this.controller.signal,
           body: JSON.stringify({
             model: this.model,
+            ...extra,
             stream: true,
             // A low temperature keeps the model close to the notes.
             options: { num_ctx: 8192, temperature: 0.2 },

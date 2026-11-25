@@ -7,8 +7,10 @@ import path from "node:path"
 // send a prompt, a screenshot or a note anywhere else.
 export const OLLAMA_URL = "http://127.0.0.1:11434"
 
-// Used until another installed model is picked in the Models panel.
-export const DEFAULT_MODEL = "gemma3:4b"
+// Used until another installed model is picked in the Models panel. Chosen
+// by test on an 8 GB M1: on ten questions about the user it made no errors
+// against the notes, where gemma3:4b made several. See README.
+export const DEFAULT_MODEL = "bonsai-2:9b"
 
 // Turns text into vectors for searching the notes.
 export const EMBED_MODEL = "nomic-embed-text"

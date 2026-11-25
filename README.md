@@ -31,7 +31,14 @@ How it works: each file is split into passages by heading, and each passage is t
 
 The index is stored in `.index/` in this folder, which git ignores. It contains the text of your notes, so do not share it. The vault path is set in `electron/config.ts`; your choices are saved in `~/Library/Application Support/free-cluely/settings.json`.
 
-**Check the answers against your notes.** A small model follows "use only the notes" imperfectly. In testing with `gemma3:4b` it usually copied grades, dates and figures correctly, but it also invented a length of service, merged two separate stories into one, and attached a project to the wrong employer. The line under each answer shows which notes to check.
+**Check the answers against your notes.** A small model follows "use only the notes" imperfectly, and the model matters. Two were compared on an 8 GB M1 with the same ten questions (25 Nov 2026), each answer checked by hand against the source files:
+
+| Model | Size | Errors against the notes | First word | Finished |
+|---|---|---|---|---|
+| `bonsai-2:9b` (default) | 3.2 GB | None found. Said "Your notes do not cover this" for both questions the notes could not answer. | 5 to 8 s | 10 to 23 s |
+| `gemma3:4b` | 3.4 GB | Said "the last few years" for a four-month job; padded both unanswerable questions into a claim of experience. In earlier runs it also invented a degree class and attached a project to the wrong employer. | 3 to 4 s | 5 to 17 s |
+
+Ten questions is a small sample, so "none found" is not "never". The line under each answer shows which notes to check.
 
 Setup needs one more model:
 
@@ -59,7 +66,7 @@ Its only visible handle is the **FC** item in the menu bar, which can show the w
 ```bash
 brew install ollama
 brew services start ollama
-ollama pull gemma3:4b
+ollama pull bonsai-2:9b
 ```
 
 ```bash
