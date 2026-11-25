@@ -26,6 +26,15 @@ contextBridge.exposeInMainWorld("api", {
   reindexNotes: (full: boolean) => ipcRenderer.invoke("notes:reindex", full),
   resizeWindow: (size: { width: number; height: number }) =>
     ipcRenderer.invoke("window:resize", size),
+  getPractice: () => ipcRenderer.invoke("practice:state"),
+  startPractice: (role: string) => ipcRenderer.invoke("practice:start", role),
+  answerPractice: (text: string) => ipcRenderer.invoke("practice:answer", text),
+  skipPractice: () => ipcRenderer.invoke("practice:skip"),
+  nextPractice: () => ipcRenderer.invoke("practice:next"),
+  endPractice: () => ipcRenderer.invoke("practice:end"),
+  closePractice: () => ipcRenderer.invoke("practice:close"),
+  revealPractice: () => ipcRenderer.invoke("practice:reveal"),
+  onPractice: (cb: (state: unknown) => void) => listen("practice:state", cb),
   getShortcuts: () => ipcRenderer.invoke("app:shortcuts"),
   quit: () => ipcRenderer.invoke("app:quit"),
 

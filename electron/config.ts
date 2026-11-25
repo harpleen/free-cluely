@@ -62,6 +62,61 @@ export const VOICE_INTRO = `How the user speaks. Word every answer about the use
 - It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this" and name what is missing, in one plain sentence. Do not fill the gap with a different story.
 - Do not take facts, or whole phrases, from the guide's examples.`
 
+// ---------- practice mode ----------
+
+// The most questions a mock interview has; the questions task below asks
+// for this many. Each critique takes around half a minute on an 8 GB M1.
+export const PRACTICE_QUESTIONS = 6
+
+// Spoken at an interview pace, an answer of this many words runs from
+// about half a minute to a minute. The app counts; the model is not asked
+// to, because small models miscount.
+export const ANSWER_WORDS = { min: 60, max: 150 }
+
+// The fixed start of every practice request, followed by the pinned notes.
+// The task itself comes in the user turn, so this part is read only once.
+export const PRACTICE_PROMPT = `You help the user practise for a job interview, privately on their own computer. Each message gives you one task: to write interview questions, or to critique an answer the user has practised.
+
+- The user's pinned notes (usually their CV) follow these rules. They, and any passages given with a task, are the only facts you have about the user.
+- Never invent facts about the user, and never present a guess about them as something their notes say.
+- Follow the layout a task asks for exactly, and add nothing before or after it.`
+
+export const QUESTIONS_TASK = `Task: write interview questions.
+
+Write exactly six questions that an interviewer for the role below would ask this candidate, one per line, six lines in all:
+Line 1: an opening question about the candidate.
+Line 2: why they want this role or this kind of work.
+Line 3: "Tell me about a time..." asking for a specific example from their past.
+Line 4: a second such question, about a different skill.
+Line 5: a third such question, about a different skill again.
+Line 6: a question on the knowledge or skill the role itself needs.
+
+For lines 3 to 5, choose skills the pinned notes show the candidate has something to say about. Each question is one sentence of at most 30 words. Write the questions only: no "Line 1:", no numbering, no headings and no other text.
+
+The role:
+{role}`
+
+export const CRITIQUE_TASK = `Task: critique a practice answer.
+
+{passages}Interview question: {question}
+
+The user's answer:
+"""
+{answer}
+"""
+
+Critique the answer, speaking to the user as "you". Use exactly this layout, with a blank line between the four parts and a whole-number score from 1 to 5 where shown (5 = nothing to fix, 3 = usable with fixes, 1 = does not work):
+
+**Accuracy: N/5.** Judge only what the answer says, never what it leaves out. Go through each fact in it: degree subject and grade, employers, job titles, dates and how long each thing lasted, numbers, what was done. For each one that differs from the pinned notes or passages, quote the answer's words and the notes' words. A length of time in the answer ("three years", "six months") must be checked against the start and end dates in the notes: work out how long the notes' dates give, and if it differs, say both. For each fact the notes say nothing about, write "not in your notes" and quote it; that is not the same as wrong. If every fact matches, say so in one sentence and give 5. If the answer states no facts about your past at all, write "Accuracy: no facts to check." with no score and nothing more.
+
+**Structure: N/5.** Say whether the answer: answers the question that was asked; opens with the point; gives one specific example with what you did and how it turned out; and stops. Name whichever is missing. Do not comment on the number of words.
+
+**Gaps.** Up to two things that are in the pinned notes or passages, are not in the answer, and would make it stronger. If a passage is your own prepared answer to this question, say what it has that this answer left out. Use only what the notes actually say.
+
+**Change first.** One sentence: the single change that would improve the answer most.
+
+Be direct and specific. No praise for its own sake. Under 200 words in all.`
+
 // Used to read the question out of a screenshot before searching the notes.
 export const TRANSCRIBE_PROMPT =
   "Copy out the question shown in this screenshot, with any code or details needed to answer it. Reply with that text only, no commentary. If there is no question, describe in one sentence what the screenshot shows."

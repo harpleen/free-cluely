@@ -4,6 +4,9 @@ release/
 # Search index built from private notes. Never commit it.
 .index/
 
+# Saved practice sessions: the user's own answers. Never commit them.
+sessions/
+
 # Logs
 logs
 *.log

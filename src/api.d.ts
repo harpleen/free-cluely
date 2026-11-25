@@ -30,6 +30,23 @@ export interface NotesState {
   files: { path: string; passages: number; included: boolean; pinned: boolean; voice: boolean }[]
 }
 
+export interface PracticeTurn {
+  question: string
+  answer: string // "" when skipped
+  critique: string
+  sources: string[]
+}
+
+export interface PracticeState {
+  stage: "idle" | "preparing" | "question" | "critiquing" | "reviewed" | "finished"
+  role: string
+  questions: string[]
+  index: number
+  turns: PracticeTurn[]
+  file: string | null
+  error: string | null
+}
+
 export interface Shortcuts {
   toggleWindow: string
   screenshot: string
@@ -51,6 +68,15 @@ declare global {
       setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean; voice?: boolean }) => Promise<void>
       reindexNotes: (full: boolean) => Promise<void>
       resizeWindow: (size: { width: number; height: number }) => Promise<void>
+      getPractice: () => Promise<PracticeState>
+      startPractice: (role: string) => Promise<string | null>
+      answerPractice: (text: string) => Promise<string | null>
+      skipPractice: () => Promise<void>
+      nextPractice: () => Promise<void>
+      endPractice: () => Promise<void>
+      closePractice: () => Promise<void>
+      revealPractice: () => Promise<void>
+      onPractice: (cb: (state: PracticeState) => void) => Unsubscribe
       getShortcuts: () => Promise<Shortcuts>
       quit: () => Promise<void>
 

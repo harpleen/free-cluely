@@ -11,6 +11,8 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 - **Choose the model.** The Models button lists whatever is installed in Ollama.
 - **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
 
+- **Practise an interview.** The Practice button runs a mock interview for a role you describe and critiques each answer against your notes. See [Practice mode](#practice-mode).
+
 ## What it does not do
 
 - No cloud models and no API keys. The only network address the app talks to is Ollama on `127.0.0.1:11434`, and that address is fixed in the code.
@@ -50,6 +52,24 @@ Setup needs one more model:
 ```bash
 ollama pull nomic-embed-text
 ```
+
+## Practice mode
+
+Press **Practice** on the bar (the button then reads **Chat**, which takes you back).
+
+1. **Describe the role.** A few words, or paste the advert. The model writes up to six questions for it, using your pinned notes to choose ones you have something to say about: an opener, why this role, three "tell me about a time" questions and one on what the role needs. This takes about 20 seconds.
+2. **Answer one question at a time.** Type or paste your answer; Cmd+Return sends it. Skip passes a question.
+3. **Read the critique.** Each answer is checked against your pinned notes and the three closest passages, and comes back in five parts: Accuracy and Structure with a score out of 5, Gaps (what your notes have that the answer left out), Change first (the one change that would help most), and Length. The notes used are listed under it. The first words arrive in about 12 seconds and the whole critique in about 30.
+4. **Review it later.** The session is saved after every answer as a Markdown file in `sessions/` in this folder, named by date, time and role. Past sessions opens that folder. Git ignores it, because it holds your own answers. Nothing is written to the vault.
+
+**How far to trust a critique.** It is written by a small model, so treat it as a prompt to check, not a mark. In three test runs on an 8 GB M1 with `bonsai-2:9b` (25 Nov 2026), using an answer with four planted errors:
+
+- a wrong degree class and an invented team size were caught every time, with the notes' own wording quoted;
+- an invented revenue claim was caught twice;
+- a wrong length of service ("three years" for a job of a few months) was never called wrong;
+- the scores wobbled: the same accurate answer was given 3, 5 and 4 out of 5 for Accuracy, twice being marked down for things it left out.
+
+The Length line is counted by the app, not the model, and is exact.
 
 ## Visibility
 
@@ -106,7 +126,7 @@ Drag the bar to move the window.
 
 - Screenshots are written to a temporary file, read into memory and deleted at once. The temporary folder is also emptied when the app starts and when it quits.
 - The chat lives in memory and is gone when you reset it or quit.
-- The one file the app keeps is `settings.json` in its data folder, holding the name of the chosen model.
+- The app keeps three things on disk: `settings.json` in its data folder (the chosen model and your Notes choices), the search index in `.index/`, and your practice sessions in `sessions/`. The last two hold your own text, stay in this folder and are ignored by git.
 - The page shown in the window has no access to Node.js or the file system, runs in Chromium's sandbox, cannot navigate anywhere, and in a built app is restricted by a content security policy to its own files.
 
 ## Building an app bundle
@@ -126,9 +146,11 @@ The app is written to `release/mac-arm64/Free Cluely.app`.
 | `electron/OllamaClient.ts` | Talks to Ollama; holds the conversation |
 | `electron/ScreenshotHelper.ts` | Captures the screen with macOS `screencapture` |
 | `electron/NotesIndex.ts` | Reads the chosen vault folders, builds the search index, finds passages for a question |
+| `electron/Practice.ts` | Practice mode: writes the questions, critiques answers, saves the session |
 | `electron/preload.ts` | The bridge between the page and the main process |
-| `electron/config.ts` | Ollama address, default model, system prompt, shortcuts |
-| `src/App.tsx` | The page: bar, model picker, chat |
+| `electron/config.ts` | Ollama address, default model, prompts, shortcuts |
+| `src/App.tsx` | The page: bar, model picker, notes panel, chat |
+| `src/Practice.tsx` | The practice screen |
 | `scripts/dev.mjs` | What `npm start` runs |
 
 ## Changes from upstream

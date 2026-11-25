@@ -105,7 +105,13 @@ export class OllamaClient {
   // leaves the model with a saved point inside the fixed text to resume
   // from, whatever passages the next question brings.
   async warm(notes: { voice?: string; pinned?: string }): Promise<void> {
-    if (this.controller || !notes.pinned) return
+    if (!notes.pinned) return
+    await this.warmSystem(this.systemFor(notes))
+  }
+
+  // The same, for any fixed system prompt (practice mode has its own).
+  async warmSystem(system: string): Promise<void> {
+    if (this.controller) return
     try {
       const extra = await this.extraOptions()
       await fetch(`${OLLAMA_URL}/api/chat`, {
@@ -119,7 +125,7 @@ export class OllamaClient {
           keep_alive: KEEP_ALIVE,
           options: { num_ctx: 8192, temperature: 0.2, num_predict: 1 },
           messages: [
-            { role: "system", content: this.systemFor(notes) },
+            { role: "system", content: system },
             { role: "user", content: "Ready?" }
           ]
         })
@@ -194,50 +200,99 @@ export class OllamaClient {
     this.history.push(turn)
 
     this.controller = new AbortController()
-    let reply = ""
     try {
-      const extra = await this.extraOptions()
-      let response: Response
-      try {
-        response = await fetch(`${OLLAMA_URL}/api/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: this.controller.signal,
-          body: JSON.stringify({
-            model: this.model,
-            ...extra,
-            stream: true,
-            // A low temperature keeps the model close to the notes.
-            keep_alive: KEEP_ALIVE,
-            options: { num_ctx: 8192, temperature: 0.2 },
-            messages: [
-              { role: "system", content: this.systemFor(notes) },
-              ...this.history.slice(0, -1),
-              notes.passages ? { ...turn, content: `${notes.passages}\n\nQuestion: ${text}` } : turn
-            ]
-          })
+      // A low temperature keeps the model close to the notes.
+      const reply = await this.stream(
+        [
+          { role: "system", content: this.systemFor(notes) },
+          ...this.history.slice(0, -1),
+          notes.passages ? { ...turn, content: `${notes.passages}\n\nQuestion: ${text}` } : turn
+        ],
+        0.2,
+        this.controller.signal,
+        onChunk
+      )
+      this.history.push({ role: "assistant", content: reply })
+      return reply
+    } catch (error) {
+      // Leave the conversation as it was before this turn.
+      if (this.history[this.history.length - 1] === turn) this.history.pop()
+      throw error
+    } finally {
+      this.controller = null
+    }
+  }
+
+  // A one-off request with its own system prompt, used by practice mode.
+  // It is not added to the conversation and does not see it.
+  async once(
+    system: string,
+    user: string,
+    temperature: number,
+    onChunk: (piece: string) => void = () => {}
+  ): Promise<string> {
+    if (this.controller) throw new Error("Still answering the last question.")
+    this.controller = new AbortController()
+    try {
+      return await this.stream(
+        [
+          { role: "system", content: system },
+          { role: "user", content: user }
+        ],
+        temperature,
+        this.controller.signal,
+        onChunk
+      )
+    } finally {
+      this.controller = null
+    }
+  }
+
+  // Sends the messages and returns the reply, calling onChunk with each
+  // piece as it arrives.
+  private async stream(
+    messages: (ChatMessage | { role: "system"; content: string })[],
+    temperature: number,
+    signal: AbortSignal,
+    onChunk: (piece: string) => void
+  ): Promise<string> {
+    const extra = await this.extraOptions()
+    let response: Response
+    try {
+      response = await fetch(`${OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: this.model,
+          ...extra,
+          stream: true,
+          keep_alive: KEEP_ALIVE,
+          options: { num_ctx: 8192, temperature },
+          messages
         })
-      } catch (error) {
-        if (this.controller.signal.aborted) throw new Error("Cancelled.")
-        throw new Error(
-          "Ollama is not running. Run `brew services start ollama` in a terminal, then try again."
-        )
-      }
+      })
+    } catch (error) {
+      if (signal.aborted) throw new Error("Cancelled.")
+      throw new Error("Ollama is not running. Run `brew services start ollama` in a terminal, then try again.")
+    }
 
-      if (response.status === 404) {
-        throw new Error(
-          `The model "${this.model}" is not installed. Run \`ollama pull ${this.model}\` in a terminal, or pick another model under Models.`
-        )
-      }
-      if (!response.ok || !response.body) {
-        const detail = await response.text().catch(() => "")
-        throw new Error(`Ollama returned an error (${response.status}). ${detail}`)
-      }
+    if (response.status === 404) {
+      throw new Error(
+        `The model "${this.model}" is not installed. Run \`ollama pull ${this.model}\` in a terminal, or pick another model under Models.`
+      )
+    }
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => "")
+      throw new Error(`Ollama returned an error (${response.status}). ${detail}`)
+    }
 
-      // Ollama streams one JSON object per line.
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ""
+    // Ollama streams one JSON object per line.
+    let reply = ""
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    try {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
@@ -259,15 +314,10 @@ export class OllamaClient {
           }
         }
       }
-
-      this.history.push({ role: "assistant", content: reply })
-      return reply
     } catch (error) {
-      // Leave the conversation as it was before this turn.
-      if (this.history[this.history.length - 1] === turn) this.history.pop()
+      if (signal.aborted) throw new Error("Cancelled.")
       throw error
-    } finally {
-      this.controller = null
     }
+    return reply
   }
 }

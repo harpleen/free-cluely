@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import type { ChatMessage, ModelState, NotesState, Shortcuts, Source } from "./api"
+import Practice from "./Practice"
 
 // "Career/My CV.docx" -> "My CV"
 const fileTitle = (file: string) => file.split("/").pop()!.replace(/\.[^.]+$/, "")
@@ -34,6 +35,7 @@ export default function App() {
   const [notes, setNotes] = useState<NotesState>()
   const [showNotes, setShowNotes] = useState(false)
   const [progress, setProgress] = useState("")
+  const [practising, setPractising] = useState(false)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -125,6 +127,18 @@ export default function App() {
           Screenshot <span className="text-white/60">{keys(shortcuts?.screenshot)}</span>
         </span>
         <span className="flex-1" />
+        <button
+          className={`${barButton} ${practising ? "bg-white/30 text-white" : ""}`}
+          type="button"
+          title="A mock interview: questions one at a time, your answers checked against your notes"
+          onClick={() => {
+            // Leaving practice between sessions hands the model back to the chat.
+            if (practising) window.api.closePractice()
+            setPractising(!practising)
+          }}
+        >
+          {practising ? "Chat" : "Practice"}
+        </button>
         <button className={barButton} type="button" onClick={() => { setShowNotes(!showNotes); setShowModels(false); refreshNotes() }}>
           Notes
         </button>
@@ -268,8 +282,10 @@ export default function App() {
         </div>
       )}
 
+      {practising && <Practice />}
+
       {/* Chat */}
-      <div className="mt-2 liquid-glass chat-container p-3 flex flex-col">
+      <div className={`mt-2 liquid-glass chat-container p-3 flex-col ${practising ? "hidden" : "flex"}`}>
         <div
           ref={listRef}
           className="overflow-y-auto mb-2 p-2 rounded-lg bg-white/10 max-h-96 min-h-[96px] glass-content border border-white/20 select-text"

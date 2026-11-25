@@ -1,4 +1,4 @@
-import { app, globalShortcut, ipcMain, Menu, nativeImage, Tray } from "electron"
+import { app, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from "electron"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -10,6 +10,7 @@ app.setPath("userData", path.join(app.getPath("appData"), "free-cluely"))
 import { PERSONAL_QUESTION, RETRIEVE_COUNT, SHORTCUTS, VAULT_DIR } from "./config"
 import { isSkipped, NotesIndex } from "./NotesIndex"
 import { OllamaClient } from "./OllamaClient"
+import { Practice } from "./Practice"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { Settings } from "./Settings"
 import { WindowHelper } from "./WindowHelper"
@@ -17,22 +18,30 @@ import { WindowHelper } from "./WindowHelper"
 // The search index lives in the project folder (git-ignored), found by
 // walking up from this file to the folder that holds .git. A copy of the
 // app moved elsewhere falls back to its own data folder.
-function indexDir(): string {
+// Practice sessions are saved the same way, in the project's `sessions`.
+function projectDir(inProject: string, fallback: string): string {
   let dir = __dirname
   for (let i = 0; i < 12; i++) {
-    if (fs.existsSync(path.join(dir, ".git"))) return path.join(dir, ".index")
+    if (fs.existsSync(path.join(dir, ".git"))) return path.join(dir, inProject)
     const parent = path.dirname(dir)
     if (parent === dir) break
     dir = parent
   }
-  return path.join(app.getPath("userData"), "index")
+  return path.join(app.getPath("userData"), fallback)
 }
 
 const settings = new Settings()
 const ollama = new OllamaClient(settings.model)
 const screenshots = new ScreenshotHelper()
-const notes = new NotesIndex(indexDir())
+const notes = new NotesIndex(projectDir(".index", "index"))
 const windows = new WindowHelper()
+const practice = new Practice(
+  ollama,
+  notes,
+  () => ({ pinned: settings.pinned, exclude: [...settings.pinned, ...settings.voice] }),
+  projectDir("sessions", "sessions"),
+  (state) => toPage("practice:state", state)
+)
 let tray: Tray | null = null
 let busy = false
 const WINDOW_WIDTH = 520
@@ -93,9 +102,10 @@ function fixedNotes(): { voice?: string; pinned?: string } {
   }
 }
 
-// Gets the model to read the fixed notes ahead of the first question.
+// Gets the model to read the fixed notes ahead of the first question. Left
+// alone during a practice session, which has its own fixed text in place.
 function warmModel(): void {
-  if (!busy) void ollama.warm(fixedNotes())
+  if (!busy && !practice.isActive()) void ollama.warm(fixedNotes())
 }
 
 async function reindex(full = false): Promise<void> {
@@ -325,6 +335,50 @@ function registerIpc(): void {
 
   ipcMain.handle("notes:reindex", (_event, full: unknown) => {
     void reindex(full === true)
+  })
+
+  // Practice mode. start and answer return an error to show, or null.
+  ipcMain.handle("practice:state", () => practice.getState())
+
+  ipcMain.handle("practice:start", async (_event, role: unknown) => {
+    if (typeof role !== "string" || role.trim().length < 3 || role.length > 4000) {
+      return "Describe the role in a few words first."
+    }
+    if (busy) return "Still answering the last question. Reset the chat to stop it."
+    busy = true
+    try {
+      await practice.start(role.trim())
+    } finally {
+      busy = false
+    }
+    return null
+  })
+
+  ipcMain.handle("practice:answer", async (_event, text: unknown) => {
+    if (typeof text !== "string" || !text.trim() || text.length > 20000) return "Type an answer first."
+    if (busy) return "Still working on the last request."
+    busy = true
+    try {
+      await practice.answer(text.trim())
+    } finally {
+      busy = false
+    }
+    return null
+  })
+
+  ipcMain.handle("practice:skip", () => practice.skip())
+  ipcMain.handle("practice:next", () => practice.next())
+  ipcMain.handle("practice:end", () => practice.end())
+  ipcMain.handle("practice:close", () => {
+    practice.close()
+    // Back to the chat: have the model read the chat's fixed notes again.
+    warmModel()
+  })
+  ipcMain.handle("practice:reveal", () => {
+    // Shows the saved session in Finder, or the sessions folder.
+    const file = practice.getState().file
+    if (file && fs.existsSync(file)) shell.showItemInFolder(file)
+    else if (fs.existsSync(practice.getDir())) void shell.openPath(practice.getDir())
   })
 
   ipcMain.handle("window:resize", (_event, size: unknown) => {
