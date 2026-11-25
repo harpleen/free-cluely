@@ -1,17 +1,14 @@
 {
   "compilerOptions": {
-    "target": "ESNext",
+    "target": "ES2022",
     "module": "CommonJS",
-    "allowJs": true,
-    "skipLibCheck": true,
-    "esModuleInterop": true,
-    "noImplicitAny": true,
-    "sourceMap": true,
-    "jsx": "react-jsx",
-    "baseUrl": ".",
-    "outDir": "../dist-electron",
     "moduleResolution": "node",
-    "resolveJsonModule": true
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "sourceMap": false,
+    "outDir": "../dist-electron"
   },
   "include": ["*.ts"]
 }

@@ -1,31 +1,20 @@
-
 import { BrowserWindow, screen } from "electron"
-import { AppState } from "main"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { DEV_URL } from "./config"
 
-const isDev = process.env.NODE_ENV === "development"
-
-const startUrl = isDev
-  ? "http://localhost:5180"
-  : `file://${path.join(__dirname, "../dist/index.html")}`
+// In development the page comes from the Vite server that scripts/dev.mjs
+// started; in a built app it is the local file.
+const startUrl =
+  DEV_URL ?? pathToFileURL(path.join(__dirname, "../dist/index.html")).toString()
 
 export class WindowHelper {
   private mainWindow: BrowserWindow | null = null
   private isWindowVisible: boolean = false
   private windowPosition: { x: number; y: number } | null = null
   private windowSize: { width: number; height: number } | null = null
-  private appState: AppState
-
-  // Initialize with explicit number type and 0 value
-  private screenWidth: number = 0
-  private screenHeight: number = 0
-  private step: number = 0
   private currentX: number = 0
   private currentY: number = 0
-
-  constructor(appState: AppState) {
-    this.appState = appState
-  }
 
   public setWindowDimensions(width: number, height: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
@@ -37,10 +26,8 @@ export class WindowHelper {
     const primaryDisplay = screen.getPrimaryDisplay()
     const workArea = primaryDisplay.workAreaSize
 
-    // Use 75% width if debugging has occurred, otherwise use 60%
-    const maxAllowedWidth = Math.floor(
-      workArea.width * (this.appState.getHasDebugged() ? 0.75 : 0.5)
-    )
+    // Never wider than half the screen
+    const maxAllowedWidth = Math.floor(workArea.width * 0.5)
 
     // Ensure width doesn't exceed max allowed width and height is reasonable
     const newWidth = Math.min(width + 32, maxAllowedWidth)
@@ -67,20 +54,18 @@ export class WindowHelper {
   public createWindow(): void {
     if (this.mainWindow !== null) return
 
-    const primaryDisplay = screen.getPrimaryDisplay()
-    const workArea = primaryDisplay.workAreaSize
-    this.screenWidth = workArea.width
-    this.screenHeight = workArea.height
-
-    
     const windowSettings: Electron.BrowserWindowConstructorOptions = {
       width: 400,
       height: 600,
       minWidth: 300,
       minHeight: 200,
       webPreferences: {
-        nodeIntegration: true,
+        // The page gets no Node access and runs in Chromium's sandbox. It can
+        // reach the main process only through the functions in preload.ts.
+        nodeIntegration: false,
         contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
         preload: path.join(__dirname, "preload.js")
       },
       show: false, // Start hidden, then show after setup
@@ -118,6 +103,15 @@ export class WindowHelper {
     } 
     this.mainWindow.setSkipTaskbar(true)
     this.mainWindow.setAlwaysOnTop(true)
+
+    // The window shows the app's own page and nothing else: no navigating
+    // away, no new windows, no permission prompts.
+    const contents = this.mainWindow.webContents
+    contents.on("will-navigate", (event) => event.preventDefault())
+    contents.setWindowOpenHandler(() => ({ action: "deny" }))
+    contents.session.setPermissionRequestHandler((_wc, _permission, callback) =>
+      callback(false)
+    )
 
     this.mainWindow.loadURL(startUrl).catch((err) => {
       console.error("Failed to load URL:", err)
@@ -266,80 +260,5 @@ export class WindowHelper {
     this.isWindowVisible = true
     
     console.log(`Window centered and shown`)
-  }
-
-  // New methods for window movement
-  public moveWindowRight(): void {
-    if (!this.mainWindow) return
-
-    const windowWidth = this.windowSize?.width || 0
-    const halfWidth = windowWidth / 2
-
-    // Ensure currentX and currentY are numbers
-    this.currentX = Number(this.currentX) || 0
-    this.currentY = Number(this.currentY) || 0
-
-    this.currentX = Math.min(
-      this.screenWidth - halfWidth,
-      this.currentX + this.step
-    )
-    this.mainWindow.setPosition(
-      Math.round(this.currentX),
-      Math.round(this.currentY)
-    )
-  }
-
-  public moveWindowLeft(): void {
-    if (!this.mainWindow) return
-
-    const windowWidth = this.windowSize?.width || 0
-    const halfWidth = windowWidth / 2
-
-    // Ensure currentX and currentY are numbers
-    this.currentX = Number(this.currentX) || 0
-    this.currentY = Number(this.currentY) || 0
-
-    this.currentX = Math.max(-halfWidth, this.currentX - this.step)
-    this.mainWindow.setPosition(
-      Math.round(this.currentX),
-      Math.round(this.currentY)
-    )
-  }
-
-  public moveWindowDown(): void {
-    if (!this.mainWindow) return
-
-    const windowHeight = this.windowSize?.height || 0
-    const halfHeight = windowHeight / 2
-
-    // Ensure currentX and currentY are numbers
-    this.currentX = Number(this.currentX) || 0
-    this.currentY = Number(this.currentY) || 0
-
-    this.currentY = Math.min(
-      this.screenHeight - halfHeight,
-      this.currentY + this.step
-    )
-    this.mainWindow.setPosition(
-      Math.round(this.currentX),
-      Math.round(this.currentY)
-    )
-  }
-
-  public moveWindowUp(): void {
-    if (!this.mainWindow) return
-
-    const windowHeight = this.windowSize?.height || 0
-    const halfHeight = windowHeight / 2
-
-    // Ensure currentX and currentY are numbers
-    this.currentX = Number(this.currentX) || 0
-    this.currentY = Number(this.currentY) || 0
-
-    this.currentY = Math.max(-halfHeight, this.currentY - this.step)
-    this.mainWindow.setPosition(
-      Math.round(this.currentX),
-      Math.round(this.currentY)
-    )
   }
 }

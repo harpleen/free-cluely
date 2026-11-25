@@ -1,161 +1,67 @@
-// ScreenshotHelper.ts
-
-import path from "node:path"
+import { app, nativeImage, systemPreferences } from "electron"
+import { execFile } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
-import { app } from "electron"
-import { v4 as uuidv4 } from "uuid"
-import screenshot from "screenshot-desktop"
+import path from "node:path"
 
+export interface Screenshot {
+  image: string // base64 PNG for the model
+  preview: string // small data: URL for the chat
+}
+
+// Takes a screenshot with macOS's own `screencapture` command. The file
+// exists only for the moment between capture and reading it back; nothing
+// is kept on disk afterwards.
 export class ScreenshotHelper {
-  private screenshotQueue: string[] = []
-  private extraScreenshotQueue: string[] = []
-  private readonly MAX_SCREENSHOTS = 5
+  private readonly dir = path.join(app.getPath("temp"), "free-cluely-shots")
 
-  private readonly screenshotDir: string
-  private readonly extraScreenshotDir: string
-
-  private view: "queue" | "solutions" = "queue"
-
-  constructor(view: "queue" | "solutions" = "queue") {
-    this.view = view
-
-    // Initialize directories
-    this.screenshotDir = path.join(app.getPath("userData"), "screenshots")
-    this.extraScreenshotDir = path.join(
-      app.getPath("userData"),
-      "extra_screenshots"
-    )
-
-    // Create directories if they don't exist
-    if (!fs.existsSync(this.screenshotDir)) {
-      fs.mkdirSync(this.screenshotDir)
-    }
-    if (!fs.existsSync(this.extraScreenshotDir)) {
-      fs.mkdirSync(this.extraScreenshotDir)
-    }
+  constructor() {
+    this.clearAll()
   }
 
-  public getView(): "queue" | "solutions" {
-    return this.view
+  // Removes anything a crashed earlier run may have left behind.
+  clearAll(): void {
+    fs.rmSync(this.dir, { recursive: true, force: true })
   }
 
-  public setView(view: "queue" | "solutions"): void {
-    this.view = view
+  // macOS only lets an app see other windows once Screen Recording is
+  // allowed for it. Without that, a capture shows the wallpaper alone.
+  hasPermission(): boolean {
+    return systemPreferences.getMediaAccessStatus("screen") === "granted"
   }
 
-  public getScreenshotQueue(): string[] {
-    return this.screenshotQueue
-  }
+  async capture(hideWindow: () => void, showWindow: () => void): Promise<Screenshot> {
+    fs.mkdirSync(this.dir, { recursive: true })
+    const file = path.join(this.dir, `${randomUUID()}.png`)
 
-  public getExtraScreenshotQueue(): string[] {
-    return this.extraScreenshotQueue
-  }
-
-  public clearQueues(): void {
-    // Clear screenshotQueue
-    this.screenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err)
-          console.error(`Error deleting screenshot at ${screenshotPath}:`, err)
-      })
-    })
-    this.screenshotQueue = []
-
-    // Clear extraScreenshotQueue
-    this.extraScreenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err)
-          console.error(
-            `Error deleting extra screenshot at ${screenshotPath}:`,
-            err
-          )
-      })
-    })
-    this.extraScreenshotQueue = []
-  }
-
-  public async takeScreenshot(
-    hideMainWindow: () => void,
-    showMainWindow: () => void
-  ): Promise<string> {
+    hideWindow()
     try {
-      hideMainWindow()
-      
-      // Add a small delay to ensure window is hidden
-      await new Promise(resolve => setTimeout(resolve, 100))
-      
-      let screenshotPath = ""
+      // Give macOS a moment to take the window off the screen.
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      await new Promise<void>((resolve, reject) => {
+        // -x: no shutter sound. Arguments are passed as a list, so a path
+        // with spaces is safe.
+        execFile("/usr/sbin/screencapture", ["-x", "-t", "png", file], (error) =>
+          error ? reject(error) : resolve()
+        )
+      })
 
-      if (this.view === "queue") {
-        screenshotPath = path.join(this.screenshotDir, `${uuidv4()}.png`)
-        await screenshot({ filename: screenshotPath })
+      const full = nativeImage.createFromBuffer(await fs.promises.readFile(file))
+      if (full.isEmpty()) throw new Error("The screenshot came back empty.")
 
-        this.screenshotQueue.push(screenshotPath)
-        if (this.screenshotQueue.length > this.MAX_SCREENSHOTS) {
-          const removedPath = this.screenshotQueue.shift()
-          if (removedPath) {
-            try {
-              await fs.promises.unlink(removedPath)
-            } catch (error) {
-              console.error("Error removing old screenshot:", error)
-            }
-          }
-        }
-      } else {
-        screenshotPath = path.join(this.extraScreenshotDir, `${uuidv4()}.png`)
-        await screenshot({ filename: screenshotPath })
+      // A Retina screenshot is several megabytes. 1600 pixels wide keeps
+      // text readable for the model at a fraction of the size.
+      const { width } = full.getSize()
+      const forModel = width > 1600 ? full.resize({ width: 1600, quality: "best" }) : full
+      const forChat = full.resize({ width: 480, quality: "good" })
 
-        this.extraScreenshotQueue.push(screenshotPath)
-        if (this.extraScreenshotQueue.length > this.MAX_SCREENSHOTS) {
-          const removedPath = this.extraScreenshotQueue.shift()
-          if (removedPath) {
-            try {
-              await fs.promises.unlink(removedPath)
-            } catch (error) {
-              console.error("Error removing old screenshot:", error)
-            }
-          }
-        }
+      return {
+        image: forModel.toPNG().toString("base64"),
+        preview: `data:image/jpeg;base64,${forChat.toJPEG(70).toString("base64")}`
       }
-
-      return screenshotPath
-    } catch (error) {
-      console.error("Error taking screenshot:", error)
-      throw new Error(`Failed to take screenshot: ${error.message}`)
     } finally {
-      // Ensure window is always shown again
-      showMainWindow()
-    }
-  }
-
-  public async getImagePreview(filepath: string): Promise<string> {
-    try {
-      const data = await fs.promises.readFile(filepath)
-      return `data:image/png;base64,${data.toString("base64")}`
-    } catch (error) {
-      console.error("Error reading image:", error)
-      throw error
-    }
-  }
-
-  public async deleteScreenshot(
-    path: string
-  ): Promise<{ success: boolean; error?: string }> {
-    try {
-      await fs.promises.unlink(path)
-      if (this.view === "queue") {
-        this.screenshotQueue = this.screenshotQueue.filter(
-          (filePath) => filePath !== path
-        )
-      } else {
-        this.extraScreenshotQueue = this.extraScreenshotQueue.filter(
-          (filePath) => filePath !== path
-        )
-      }
-      return { success: true }
-    } catch (error) {
-      console.error("Error deleting file:", error)
-      return { success: false, error: error.message }
+      await fs.promises.rm(file, { force: true })
+      showWindow()
     }
   }
 }

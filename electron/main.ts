@@ -1,304 +1,161 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage } from "electron"
-import { initializeIpcHandlers } from "./ipcHandlers"
-import { WindowHelper } from "./WindowHelper"
+import { app, globalShortcut, ipcMain, Menu, nativeImage, Tray } from "electron"
+import { randomUUID } from "node:crypto"
+import { SHORTCUTS } from "./config"
+import { OllamaClient } from "./OllamaClient"
 import { ScreenshotHelper } from "./ScreenshotHelper"
-import { ShortcutsHelper } from "./shortcuts"
-import { ProcessingHelper } from "./ProcessingHelper"
+import { Settings } from "./Settings"
+import { WindowHelper } from "./WindowHelper"
 
-export class AppState {
-  private static instance: AppState | null = null
+const settings = new Settings()
+const ollama = new OllamaClient(settings.model)
+const screenshots = new ScreenshotHelper()
+const windows = new WindowHelper()
+let tray: Tray | null = null
+const WINDOW_WIDTH = 520
 
-  private windowHelper: WindowHelper
-  private screenshotHelper: ScreenshotHelper
-  public shortcutsHelper: ShortcutsHelper
-  public processingHelper: ProcessingHelper
-  private tray: Tray | null = null
+// Sends an event to the page, if the window is still there.
+function toPage(channel: string, payload?: unknown): void {
+  const window = windows.getMainWindow()
+  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+}
 
-  // View management
-  private view: "queue" | "solutions" = "queue"
-
-  private problemInfo: {
-    problem_statement: string
-    input_format: Record<string, any>
-    output_format: Record<string, any>
-    constraints: Array<Record<string, any>>
-    test_cases: Array<Record<string, any>>
-  } | null = null // Allow null
-
-  private hasDebugged: boolean = false
-
-  // Processing events
-  public readonly PROCESSING_EVENTS = {
-    //global states
-    UNAUTHORIZED: "procesing-unauthorized",
-    NO_SCREENSHOTS: "processing-no-screenshots",
-
-    //states for generating the initial solution
-    INITIAL_START: "initial-start",
-    PROBLEM_EXTRACTED: "problem-extracted",
-    SOLUTION_SUCCESS: "solution-success",
-    INITIAL_SOLUTION_ERROR: "solution-error",
-
-    //states for processing the debugging
-    DEBUG_START: "debug-start",
-    DEBUG_SUCCESS: "debug-success",
-    DEBUG_ERROR: "debug-error"
-  } as const
-
-  constructor() {
-    // Initialize WindowHelper with this
-    this.windowHelper = new WindowHelper(this)
-
-    // Initialize ScreenshotHelper
-    this.screenshotHelper = new ScreenshotHelper(this.view)
-
-    // Initialize ProcessingHelper
-    this.processingHelper = new ProcessingHelper(this)
-
-    // Initialize ShortcutsHelper
-    this.shortcutsHelper = new ShortcutsHelper(this)
+// One question to the model. The page is told about the user's turn, then
+// receives the reply piece by piece under the same message id.
+async function ask(text: string, shot?: { image: string; preview: string }): Promise<void> {
+  if (ollama.isBusy()) {
+    toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
+    return
   }
-
-  public static getInstance(): AppState {
-    if (!AppState.instance) {
-      AppState.instance = new AppState()
-    }
-    return AppState.instance
+  toPage("chat:message", { id: randomUUID(), role: "user", text, preview: shot?.preview })
+  const id = randomUUID()
+  toPage("chat:message", { id, role: "assistant", text: "", pending: true })
+  try {
+    await ollama.send(text, shot?.image, (piece) => toPage("chat:chunk", { id, piece }))
+    toPage("chat:done", { id })
+  } catch (error) {
+    toPage("chat:error", { id, error: error instanceof Error ? error.message : String(error) })
   }
+}
 
-  // Getters and Setters
-  public getMainWindow(): BrowserWindow | null {
-    return this.windowHelper.getMainWindow()
+async function screenshotAndAsk(): Promise<void> {
+  if (ollama.isBusy()) {
+    toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
+    return
   }
-
-  public getView(): "queue" | "solutions" {
-    return this.view
-  }
-
-  public setView(view: "queue" | "solutions"): void {
-    this.view = view
-    this.screenshotHelper.setView(view)
-  }
-
-  public isVisible(): boolean {
-    return this.windowHelper.isVisible()
-  }
-
-  public getScreenshotHelper(): ScreenshotHelper {
-    return this.screenshotHelper
-  }
-
-  public getProblemInfo(): any {
-    return this.problemInfo
-  }
-
-  public setProblemInfo(problemInfo: any): void {
-    this.problemInfo = problemInfo
-  }
-
-  public getScreenshotQueue(): string[] {
-    return this.screenshotHelper.getScreenshotQueue()
-  }
-
-  public getExtraScreenshotQueue(): string[] {
-    return this.screenshotHelper.getExtraScreenshotQueue()
-  }
-
-  // Window management methods
-  public createWindow(): void {
-    this.windowHelper.createWindow()
-  }
-
-  public hideMainWindow(): void {
-    this.windowHelper.hideMainWindow()
-  }
-
-  public showMainWindow(): void {
-    this.windowHelper.showMainWindow()
-  }
-
-  public toggleMainWindow(): void {
-    console.log(
-      "Screenshots: ",
-      this.screenshotHelper.getScreenshotQueue().length,
-      "Extra screenshots: ",
-      this.screenshotHelper.getExtraScreenshotQueue().length
+  if (!screenshots.hasPermission()) {
+    // macOS shows its own permission prompt on the first capture. Until it
+    // is granted the capture contains the wallpaper and no windows.
+    toPage(
+      "chat:notice",
+      "macOS has not allowed screen recording for this app yet, so screenshots may show only the wallpaper. Allow it under System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen the app."
     )
-    this.windowHelper.toggleMainWindow()
   }
-
-  public setWindowDimensions(width: number, height: number): void {
-    this.windowHelper.setWindowDimensions(width, height)
-  }
-
-  public clearQueues(): void {
-    this.screenshotHelper.clearQueues()
-
-    // Clear problem info
-    this.problemInfo = null
-
-    // Reset view to initial state
-    this.setView("queue")
-  }
-
-  // Screenshot management methods
-  public async takeScreenshot(): Promise<string> {
-    if (!this.getMainWindow()) throw new Error("No main window available")
-
-    const screenshotPath = await this.screenshotHelper.takeScreenshot(
-      () => this.hideMainWindow(),
-      () => this.showMainWindow()
+  try {
+    const shot = await screenshots.capture(
+      () => windows.hideMainWindow(),
+      () => windows.showMainWindow()
     )
+    await ask("Here is a screenshot. Read the question in it and answer it.", shot)
+  } catch (error) {
+    toPage("chat:notice", `Screenshot failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
 
-    return screenshotPath
-  }
+function resetChat(): void {
+  ollama.reset()
+  toPage("chat:reset")
+}
 
-  public async getImagePreview(filepath: string): Promise<string> {
-    return this.screenshotHelper.getImagePreview(filepath)
-  }
+// Everything the page is allowed to ask for. Each handler checks its input;
+// none of them takes a file path.
+function registerIpc(): void {
+  ipcMain.handle("chat:send", async (_event, text: unknown) => {
+    if (typeof text !== "string" || !text.trim() || text.length > 20000) return
+    await ask(text.trim())
+  })
 
-  public async deleteScreenshot(
-    path: string
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.screenshotHelper.deleteScreenshot(path)
-  }
+  ipcMain.handle("chat:reset", () => resetChat())
 
-  // New methods to move the window
-  public moveWindowLeft(): void {
-    this.windowHelper.moveWindowLeft()
-  }
-
-  public moveWindowRight(): void {
-    this.windowHelper.moveWindowRight()
-  }
-  public moveWindowDown(): void {
-    this.windowHelper.moveWindowDown()
-  }
-  public moveWindowUp(): void {
-    this.windowHelper.moveWindowUp()
-  }
-
-  public centerAndShowWindow(): void {
-    this.windowHelper.centerAndShowWindow()
-  }
-
-  public createTray(): void {
-    // Create a simple tray icon
-    const image = nativeImage.createEmpty()
-    
-    // Try to use a system template image for better integration
-    let trayImage = image
-    try {
-      // Create a minimal icon - just use an empty image and set the title
-      trayImage = nativeImage.createFromBuffer(Buffer.alloc(0))
-    } catch (error) {
-      console.log("Using empty tray image")
-      trayImage = nativeImage.createEmpty()
+  ipcMain.handle("models:state", async () => {
+    const running = await ollama.isRunning()
+    return {
+      running,
+      installed: running ? await ollama.listModels() : [],
+      current: ollama.getModel()
     }
-    
-    this.tray = new Tray(trayImage)
-    
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Show Interview Coder',
-        click: () => {
-          this.centerAndShowWindow()
-        }
-      },
-      {
-        label: 'Toggle Window',
-        click: () => {
-          this.toggleMainWindow()
-        }
-      },
-      {
-        type: 'separator'
-      },
-      {
-        label: 'Take Screenshot (Cmd+H)',
-        click: async () => {
-          try {
-            const screenshotPath = await this.takeScreenshot()
-            const preview = await this.getImagePreview(screenshotPath)
-            const mainWindow = this.getMainWindow()
-            if (mainWindow) {
-              mainWindow.webContents.send("screenshot-taken", {
-                path: screenshotPath,
-                preview
-              })
-            }
-          } catch (error) {
-            console.error("Error taking screenshot from tray:", error)
-          }
-        }
-      },
-      {
-        type: 'separator'
-      },
-      {
-        label: 'Quit',
-        accelerator: 'Command+Q',
-        click: () => {
-          app.quit()
-        }
-      }
+  })
+
+  ipcMain.handle("models:set", async (_event, name: unknown) => {
+    const installed = await ollama.listModels()
+    if (typeof name !== "string" || !installed.includes(name)) {
+      return { ok: false, error: "That model is not installed in Ollama." }
+    }
+    ollama.reset()
+    ollama.setModel(name)
+    settings.model = name
+    toPage("chat:reset")
+    return { ok: true }
+  })
+
+  ipcMain.handle("window:resize", (_event, size: unknown) => {
+    // The window has a fixed width and grows downwards with the chat.
+    const { height } = (size ?? {}) as { height?: unknown }
+    if (typeof height === "number" && height > 0 && height < 4000) {
+      windows.setWindowDimensions(WINDOW_WIDTH, height)
+    }
+  })
+
+  ipcMain.handle("app:shortcuts", () => SHORTCUTS)
+  ipcMain.handle("app:quit", () => app.quit())
+}
+
+function registerShortcuts(): void {
+  globalShortcut.register(SHORTCUTS.toggleWindow, () => windows.toggleMainWindow())
+  globalShortcut.register(SHORTCUTS.screenshot, () => void screenshotAndAsk())
+  globalShortcut.register(SHORTCUTS.resetChat, () => resetChat())
+  globalShortcut.register(SHORTCUTS.quit, () => app.quit())
+}
+
+// The menu-bar item. With the Dock icon hidden this is the app's only
+// visible handle, so it must always offer Show and Quit.
+function createTray(): void {
+  tray = new Tray(nativeImage.createEmpty())
+  tray.setTitle("FC")
+  tray.setToolTip("Free Cluely")
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Show window", click: () => windows.centerAndShowWindow() },
+      { label: "Show or hide", accelerator: SHORTCUTS.toggleWindow, click: () => windows.toggleMainWindow() },
+      { type: "separator" },
+      { label: "Screenshot and answer", accelerator: SHORTCUTS.screenshot, click: () => void screenshotAndAsk() },
+      { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => resetChat() },
+      { type: "separator" },
+      { label: "Quit", accelerator: SHORTCUTS.quit, click: () => app.quit() }
     ])
-    
-    this.tray.setToolTip('Interview Coder - Press Cmd+Shift+Space to show')
-    this.tray.setContextMenu(contextMenu)
-    
-    // Set a title for macOS (will appear in menu bar)
-    if (process.platform === 'darwin') {
-      this.tray.setTitle('IC')
-    }
-    
-    // Double-click to show window
-    this.tray.on('double-click', () => {
-      this.centerAndShowWindow()
-    })
-  }
-
-  public setHasDebugged(value: boolean): void {
-    this.hasDebugged = value
-  }
-
-  public getHasDebugged(): boolean {
-    return this.hasDebugged
-  }
+  )
 }
 
-// Application initialization
-async function initializeApp() {
-  const appState = AppState.getInstance()
+registerIpc()
 
-  // Initialize IPC handlers before window creation
-  initializeIpcHandlers(appState)
+app.whenReady().then(() => {
+  windows.createWindow()
+  createTray()
+  registerShortcuts()
+})
 
-  app.whenReady().then(() => {
-    console.log("App is ready")
-    appState.createWindow()
-    appState.createTray()
-    // Register global shortcuts using ShortcutsHelper
-    appState.shortcutsHelper.registerGlobalShortcuts()
-  })
+app.on("activate", () => {
+  if (windows.getMainWindow() === null) windows.createWindow()
+})
 
-  app.on("activate", () => {
-    console.log("App activated")
-    if (appState.getMainWindow() === null) {
-      appState.createWindow()
-    }
-  })
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit()
+})
 
-  // Quit when all windows are closed, except on macOS
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
-      app.quit()
-    }
-  })
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll()
+  ollama.cancel()
+  screenshots.clearAll()
+})
 
-  app.dock?.hide() // Hide dock icon (optional)
-  app.commandLine.appendSwitch("disable-background-timer-throttling")
-}
-
-// Start the application
-initializeApp().catch(console.error)
+app.dock?.hide() // Hide dock icon (optional)
+app.commandLine.appendSwitch("disable-background-timer-throttling")
