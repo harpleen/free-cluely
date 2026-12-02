@@ -4,8 +4,15 @@ import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
+import { readScreenText } from "./Helper"
+
 export interface Screenshot {
-  image: string // base64 PNG for the model
+  // The text macOS read in the screenshot, line by line in reading order.
+  // Empty when it found none or the native helper is missing.
+  lines: string[]
+  // The screenshot as a base64 PNG for the model. Made only when asked
+  // for: for the picture shortcut, or when there is no text to go on.
+  image: () => string
   preview: string // small data: URL for the chat
 }
 
@@ -34,34 +41,44 @@ export class ScreenshotHelper {
     fs.mkdirSync(this.dir, { recursive: true })
     const file = path.join(this.dir, `${randomUUID()}.png`)
 
-    hideWindow()
     try {
-      // Give macOS a moment to take the window off the screen.
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      await new Promise<void>((resolve, reject) => {
-        // -x: no shutter sound. Arguments are passed as a list, so a path
-        // with spaces is safe.
-        execFile("/usr/sbin/screencapture", ["-x", "-t", "png", file], (error) =>
-          error ? reject(error) : resolve()
-        )
-      })
+      hideWindow()
+      try {
+        // Give macOS a moment to take the window off the screen.
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        await new Promise<void>((resolve, reject) => {
+          // -x: no shutter sound. Arguments are passed as a list, so a path
+          // with spaces is safe.
+          execFile("/usr/sbin/screencapture", ["-x", "-t", "png", file], (error) =>
+            error ? reject(error) : resolve()
+          )
+        })
+      } finally {
+        // The screen is captured: bring the window back before the reading
+        // starts, so the wait is not spent looking at nothing.
+        showWindow()
+      }
 
-      const full = nativeImage.createFromBuffer(await fs.promises.readFile(file))
+      // Read the text at full size, where small print is sharpest, while
+      // the picture is loaded for the chat.
+      const [buffer, lines] = await Promise.all([fs.promises.readFile(file), readScreenText(file)])
+      const full = nativeImage.createFromBuffer(buffer)
       if (full.isEmpty()) throw new Error("The screenshot came back empty.")
-
-      // A Retina screenshot is several megabytes. 1600 pixels wide keeps
-      // text readable for the model at a fraction of the size.
-      const { width } = full.getSize()
-      const forModel = width > 1600 ? full.resize({ width: 1600, quality: "best" }) : full
       const forChat = full.resize({ width: 480, quality: "good" })
 
       return {
-        image: forModel.toPNG().toString("base64"),
+        lines,
+        // A Retina screenshot is several megabytes. 1600 pixels wide keeps
+        // text readable for the model at a fraction of the size.
+        image: () => {
+          const { width } = full.getSize()
+          const forModel = width > 1600 ? full.resize({ width: 1600, quality: "best" }) : full
+          return forModel.toPNG().toString("base64")
+        },
         preview: `data:image/jpeg;base64,${forChat.toJPEG(70).toString("base64")}`
       }
     } finally {
       await fs.promises.rm(file, { force: true })
-      showWindow()
     }
   }
 }

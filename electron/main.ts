@@ -1,4 +1,4 @@
-import { app, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from "electron"
+import { app, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from "electron"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -7,10 +7,24 @@ import path from "node:path"
 // Must be set before anything reads the settings.
 app.setPath("userData", path.join(app.getPath("appData"), "free-cluely"))
 
-import { PERSONAL_QUESTION, RETRIEVE_COUNT, SHORTCUTS, VAULT_DIR } from "./config"
-import { isSkipped, NotesIndex } from "./NotesIndex"
+import {
+  DEV_URL,
+  PINNED_MAX_CHARS,
+  SCREEN_CONTEXT,
+  SCREEN_PICTURE_NOTE,
+  SCREEN_QUESTION,
+  SCREEN_TEXT_MAX_CHARS,
+  SCREEN_TEXT_MIN_CHARS,
+  SHORTCUTS,
+  VOICE_MAX_CHARS
+} from "./config"
+import { fixedNotes, gatherNotes, leftOut, pinnedSent, type Gathered } from "./gather"
+import { together } from "./Hearing"
+import { Listener } from "./Listener"
+import { isSkipped, NotesIndex, NotesUnreadable } from "./NotesIndex"
 import { OllamaClient } from "./OllamaClient"
 import { Practice } from "./Practice"
+import { clipLines, questionSpan } from "./questions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { Settings } from "./Settings"
 import { WindowHelper } from "./WindowHelper"
@@ -33,117 +47,420 @@ function projectDir(inProject: string, fallback: string): string {
 const settings = new Settings()
 const ollama = new OllamaClient(settings.model)
 const screenshots = new ScreenshotHelper()
-const notes = new NotesIndex(projectDir(".index", "index"))
+const notes = new NotesIndex(projectDir(".index", "index"), settings.vault)
 const windows = new WindowHelper()
+
+// The files marked Pin and Voice in the Notes panel. What is read from them
+// for a question is worked out in gather.ts.
+const noteFiles = () => ({ pinned: settings.pinned, voice: settings.voice })
+
 const practice = new Practice(
   ollama,
   notes,
-  () => ({ pinned: settings.pinned, exclude: [...settings.pinned, ...settings.voice] }),
+  () => {
+    // The pinned files actually sent whole, and everything the search
+    // should leave alone (those, and the voice files).
+    const sent = pinnedSent(notes, noteFiles())
+    return { pinned: sent, exclude: [...sent, ...settings.voice] }
+  },
   projectDir("sessions", "sessions"),
-  (state) => toPage("practice:state", state)
+  (state) => toPage("practice:state", state),
+  settings.vault
 )
 let tray: Tray | null = null
-let busy = false
-const WINDOW_WIDTH = 520
+const WINDOW_WIDTH = 580 // wide enough for the bar with its Listen button
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const title = (file: string) => path.basename(file, path.extname(file))
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// Sends an event to the page, if the window is still there.
+// Sends an event to the page, if the window is still there. A notice
+// raised before the page has said it is listening (the check of the notes
+// at start-up can finish first), or while there is no window, is held
+// until there is a page to show it.
+let pageReady = false
+const heldNotices: unknown[] = []
 function toPage(channel: string, payload?: unknown): void {
   const window = windows.getMainWindow()
-  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+  const open = window !== null && !window.isDestroyed()
+  if (channel === "chat:notice" && (!pageReady || !open)) {
+    heldNotices.push(payload)
+    return
+  }
+  if (open) window.webContents.send(channel, payload)
+}
+
+function openWindow(): void {
+  pageReady = false
+  windows.createWindow()
+}
+
+// Show, and show or hide: from the shortcut and the menu-bar item, the
+// only handles the app has. Should the window have been closed, it is
+// opened again.
+function showWindow(): void {
+  if (windows.getMainWindow() === null) openWindow()
+  else windows.centerAndShowWindow()
+}
+
+function toggleWindow(): void {
+  if (windows.getMainWindow() === null) openWindow()
+  else windows.toggleMainWindow()
+}
+
+// ---------- one request at a time ----------
+
+// The model answers one thing at a time. `working` says what, if anything:
+// a question the user typed, a screenshot they took, a question heard on
+// the call, or a practice-mode request. Each request has a number, which
+// is how a stop is aimed at one request and cannot hit the next.
+type Work = "typed" | "screenshot" | "heard" | "practice"
+let working: Work | null = null
+let requests = 0
+let current = 0 // the number of the request in flight, while there is one
+
+// The requests that have been told to stop. A request that has not
+// reached the model yet (it is still searching the notes, or reading a
+// screenshot) looks here before it does, and gives up.
+const stopping = new Set<number>()
+
+// A question heard while the user's own question was being answered. It
+// is answered when that finishes, if that is soon enough to still matter.
+let waitingQuestion: { text: string; at: number } | null = null
+const WAITING_QUESTION_MS = 30000
+const stillMatters = (waiting: { at: number }) => Date.now() - waiting.at <= WAITING_QUESTION_MS
+const tellNotAnswered = (waiting: { text: string }) =>
+  toPage(
+    "chat:notice",
+    `Not answered, because it was heard more than half a minute ago while your own question was being answered: "${waiting.text}"`
+  )
+
+// The question heard on the call that is being answered now, if any.
+let heardInFlight: string | null = null
+
+// The fixed notes changed while the model was busy, so it has still to
+// read them.
+let warmOwed = false
+
+// Stops the request in flight and waits for it to wind down. The stop is
+// repeated while waiting, because a request only becomes stoppable once
+// it reaches the model. It ends as soon as that request has gone, even
+// if another has started by then.
+async function stopCurrent(): Promise<void> {
+  if (working === null) return
+  const target = current
+  stopping.add(target)
+  for (let waited = 0; working !== null && current === target && waited < 5000; waited += 25) {
+    ollama.cancel()
+    await pause(25)
+  }
+}
+
+// Stops whatever is in flight, and drops a heard question waiting behind
+// it. Another heard question can start in the very instant a request ends,
+// so the stop is made again, a few times at most.
+async function stopEverything(): Promise<void> {
+  for (let tries = 0; working !== null && tries < 3; tries++) {
+    waitingQuestion = null
+    const target = current
+    await stopCurrent()
+    // The same request still going after the wait: waiting again would not
+    // stop it either.
+    if (working !== null && current === target) break
+  }
+}
+
+// Stops the answer to a question heard on the call, to make way for
+// something newer. Returns that question. Like the above, made again if
+// another has started by the time the first has gone.
+async function stopHeard(): Promise<string | null> {
+  let stopped: string | null = null
+  for (let tries = 0; working === "heard" && tries < 3; tries++) {
+    stopped = heardInFlight
+    const target = current
+    await stopCurrent()
+    if (working !== null && current === target) break
+  }
+  return stopped
+}
+
+// Runs one request. Callers check `working` is null in the same breath as
+// calling this, so two can never run together.
+async function run(kind: Work, job: () => Promise<void>): Promise<void> {
+  working = kind
+  const mine = ++requests
+  current = mine
+  try {
+    await job()
+  } finally {
+    working = null
+    stopping.delete(mine)
+    const waiting = waitingQuestion
+    waitingQuestion = null
+    if (waiting && stillMatters(waiting)) {
+      void heard(waiting.text)
+    } else {
+      if (waiting) tellNotAnswered(waiting)
+      if (warmOwed) warmModel()
+    }
+  }
 }
 
 // ---------- notes ----------
 
-interface Source {
-  file: string
-  heading: string
-  pinned: boolean
+// Whether the notes folder could be read at the last look. macOS keeps
+// Documents, Desktop and Downloads closed to an app until the user says
+// yes to its question, so on a first run the answer can be a long time
+// coming.
+let notesAccess: "checking" | "ok" | "not-allowed" | "missing" = "checking"
+
+// The fixed notes for the model. Once note folders have been chosen,
+// every question goes out under the rules for notes, even while nothing
+// is indexed because the folder has not been readable yet: a question
+// about the user is then answered "Your notes do not cover this", not
+// made up. With no notes folder at all (a first run on a new Mac) there
+// is nothing for those rules to speak of.
+function fixed(): ReturnType<typeof fixedNotes> {
+  const found = fixedNotes(notes, noteFiles())
+  return settings.folders.length > 0 && notesAccess !== "missing" ? { ...found, any: true } : found
 }
 
-// What the model is given from the user's own files for one question: the
-// pinned files in full, then the best-matching passages from the rest.
-async function gatherNotes(
-  question: string
-): Promise<{ voice?: string; pinned?: string; passages?: string; sources: Source[] } | null> {
-  if (!PERSONAL_QUESTION.test(question)) return null
-  const pinnedFiles = settings.pinned
-  const voiceFiles = settings.voice
-  const whole = notes.pinnedText(pinnedFiles)
-  // The voice file is rules for wording, not facts: it is never searched
-  // and never listed as a source.
-  const hits = await notes.search(question, RETRIEVE_COUNT, [...pinnedFiles, ...voiceFiles])
-  if (whole.length === 0 && hits.length === 0) return null
-  const { voice, pinned } = fixedNotes()
-
-  const sources: Source[] = [
-    ...whole.map((p) => ({ file: p.file, heading: "", pinned: true })),
-    ...hits.map((h) => ({ file: h.file, heading: h.heading, pinned: false }))
-  ]
-  const passages = hits.length
-    ? "Passages from the user's notes that may be relevant:\n\n" +
-      hits.map((h) => `--- ${title(h.file)}${h.heading ? " - " + h.heading : ""} ---\n${h.text}`).join("\n\n")
-    : undefined
-  return { voice, pinned, passages, sources }
+// Gets the model to read the fixed notes ahead of the next question: now,
+// or as soon as it has finished what it is doing.
+function warmModel(): void {
+  ollama.setFixed(fixed())
+  tellLeftOut()
+  warmOwed = working !== null
+  if (!warmOwed) void ollama.warm()
 }
 
-// The parts of the notes that go with every question: the voice file(s)
-// and the pinned file(s), as text.
-function fixedNotes(): { voice?: string; pinned?: string } {
-  const whole = notes.pinnedText(settings.pinned)
-  const style = notes.pinnedText(settings.voice)
-  return {
-    voice: style.length ? style.map((s) => s.text).join("\n\n") : undefined,
-    pinned: whole.length
-      ? "The user's pinned notes:\n\n" + whole.map((p) => `--- ${title(p.file)} ---\n${p.text}`).join("\n\n")
-      : undefined
+// The notes as they were last indexed, so a question asked before the
+// start-up check of the vault finishes is answered from them.
+ollama.setFixed(fixed())
+
+// Files the last index run could not read (Ollama down, say) or left out
+// for being over 2 MB. They are not gone, and are not called gone below:
+// each has its own notice.
+let notIndexed = new Set<string>()
+
+// Says so, once per change, when a pinned or voice file is too long to be
+// sent whole, or is no longer among the indexed notes at all.
+let toldLeftOut = ""
+function tellLeftOut(): void {
+  const out = leftOut(notes, noteFiles())
+  const indexed = notes.passageCounts()
+  // A file can only be called gone once the notes folder has been read.
+  const gone =
+    notesAccess === "ok"
+      ? [...settings.pinned, ...settings.voice].filter((file) => !(file in indexed) && !notIndexed.has(file))
+      : []
+  const now = JSON.stringify({ out, gone })
+  if (now === toldLeftOut) return
+  toldLeftOut = now
+  for (const file of gone) {
+    toPage(
+      "chat:notice",
+      `"${title(file)}" is marked Pin or Voice but is not among your indexed notes any more (moved, renamed or deleted), so it is not being used. Mark it again in the Notes panel.`
+    )
+  }
+  for (const file of out.pinned) {
+    toPage(
+      "chat:notice",
+      `"${title(file)}" is pinned but too long to send whole alongside the other pinned notes (they may take ${PINNED_MAX_CHARS.toLocaleString("en-GB")} characters between them). It is being searched instead. Unpin another file, or pin a shorter one.`
+    )
+  }
+  for (const file of out.voice) {
+    toPage(
+      "chat:notice",
+      `"${title(file)}" is marked Voice but is longer than ${VOICE_MAX_CHARS.toLocaleString("en-GB")} characters, so it is not being used. A voice note works best at around a dozen rules and one example.`
+    )
   }
 }
 
-// Gets the model to read the fixed notes ahead of the first question. Left
-// alone during a practice session, which has its own fixed text in place.
-function warmModel(): void {
-  if (!busy && !practice.isActive()) void ollama.warm(fixedNotes())
+// Every few minutes, and when listening is switched on: make sure Ollama
+// still holds the model with the notes read. Left idle, Ollama lets a
+// model go after half an hour, and the next question would then wait for
+// the whole of the notes to be read again (15 to 25 seconds).
+async function keepLoaded(): Promise<void> {
+  if (working !== null) return
+  if ((await ollama.stayLoaded()) === "absent" && working === null) warmModel()
+  keepSearchReady()
+}
+
+// The same for the small model that searches the notes.
+function keepSearchReady(): void {
+  if (working !== null || notes.isWorking()) return
+  void notes.keepSearchReady([...pinnedSent(notes, noteFiles()), ...settings.voice])
+}
+
+// A change of ticks made while the index is being built is not lost: one
+// more pass is run when the current one ends.
+let reindexAgain: { full: boolean } | null = null
+
+// The notes folder cannot be read: because macOS has not let the app into
+// it, or because it is not there (a drive not attached, a folder renamed,
+// a first run on a new Mac). Said once, and looked at again every 15
+// seconds for up to twelve hours, so that the notes load by themselves the
+// moment they can.
+type Unreadable = "not-allowed" | "missing"
+const WITHOUT_NOTES = () =>
+  notes.stats().files > 0
+    ? "Until then, answers use your notes as they were last indexed."
+    : "Until then, answers cannot use your notes."
+const UNREADABLE: Record<Unreadable, () => string> = {
+  "not-allowed": () =>
+    `macOS has not let Free Cluely read your notes folder yet. ${WITHOUT_NOTES()} If macOS is asking whether Free Cluely may access files in your Documents folder, click Allow, and the notes load by themselves. If it is not asking, switch Free Cluely on under System Settings > Privacy & Security > Files & Folders.`,
+  missing: () =>
+    `Your notes folder cannot be found: ${settings.vault}. If it is on a drive, attach the drive, and the notes load by themselves; if it has moved, choose it again under Notes > Change. ${WITHOUT_NOTES()}`
+}
+const NOTES_RETRY_MS = 15000
+const NOTES_WAIT_MS = 12 * 60 * 60 * 1000
+let lookingAtNotes = false
+let notesRetry: NodeJS.Timeout | null = null
+let waitingForNotesSince: number | null = null
+let toldUnreadable: Unreadable | null = null
+const toldTooBig = new Set<string>() // files already said to be too big to read
+let toldFailed = "" // the last "could not index" said, so that a retry does not say it again
+
+function tellUnreadable(why: Unreadable): void {
+  waitingForNotesSince ??= Date.now()
+  if (toldUnreadable === why) return
+  toldUnreadable = why
+  toPage("chat:notice", UNREADABLE[why]())
+}
+
+// Looks at the notes again in 15 seconds, for up to twelve hours from the
+// first time it could not get at them.
+function lookAgainSoon(full: boolean): void {
+  waitingForNotesSince ??= Date.now()
+  if (Date.now() - waitingForNotesSince >= NOTES_WAIT_MS) return
+  notesRetry = setTimeout(() => {
+    notesRetry = null
+    void reindex(full)
+  }, NOTES_RETRY_MS)
 }
 
 async function reindex(full = false): Promise<void> {
-  if (notes.isWorking()) return
-  try {
-    const result = await notes.reindex(settings.folders, settings.skip, { full }, (done, total, file) =>
-      toPage("notes:progress", { done, total, file })
-    )
-    if (result.failed.length > 0) {
-      toPage("chat:notice", `Could not index ${result.failed.length} file(s). First: ${result.failed[0]}`)
+  if (lookingAtNotes || notes.isWorking()) {
+    reindexAgain = { full: full || (reindexAgain?.full ?? false) }
+    return
+  }
+  if (notesRetry) clearTimeout(notesRetry)
+  notesRetry = null
+
+  // While macOS has its question on screen, this look does not return.
+  // After five seconds, say what is being waited for, unless something
+  // has been said already.
+  lookingAtNotes = true
+  const slow = setTimeout(() => {
+    if (toldUnreadable === null) tellUnreadable("not-allowed")
+  }, 5000)
+  const access = await notes.vaultAccess()
+  clearTimeout(slow)
+  lookingAtNotes = false
+
+  if (access !== "ok") {
+    const already = notesAccess === access
+    notesAccess = access
+    tellUnreadable(access)
+    lookAgainSoon(full)
+    // Nothing has changed since the last look: leave the model alone.
+    if (already && !reindexAgain) return
+  } else {
+    notesAccess = "ok"
+    if (toldUnreadable !== null) {
+      toldUnreadable = null
+      toPage("chat:notice", "Your notes can be read now. Give the model half a minute to read them.")
     }
-  } catch (error) {
-    toPage("chat:notice", `Indexing failed: ${message(error)}`)
+    try {
+      const result = await notes.reindex(settings.folders, settings.skip, { full }, (done, total, file) =>
+        toPage("notes:progress", { done, total, file })
+      )
+      notIndexed = new Set([...result.failedFiles, ...result.tooBig])
+      if (result.gaveUp) {
+        // Ollama is not running yet, or has no embedding model: try again
+        // in a while, instead of waiting for the next start.
+        lookAgainSoon(full)
+      } else {
+        waitingForNotesSince = null
+      }
+      const failed = result.failed.length > 0 ? `Could not index ${result.failed.length} file(s). First: ${result.failed[0]}` : ""
+      if (failed && failed !== toldFailed) toPage("chat:notice", failed)
+      toldFailed = failed
+      for (const folder of result.unreadable) {
+        toPage(
+          "chat:notice",
+          `The ticked notes folder "${folder || "(top level)"}" cannot be read (moved or renamed?). Its notes as last indexed are still in use. Untick it in the Notes panel, and tick its new place.`
+        )
+      }
+      for (const file of result.tooBig.filter((big) => !toldTooBig.has(big))) {
+        toldTooBig.add(file)
+        toPage(
+          "chat:notice",
+          `"${title(file)}" is larger than 2 MB, so it is not being read. Save a smaller copy of it, or untick it in the Notes panel.`
+        )
+      }
+    } catch (error) {
+      if (error instanceof NotesUnreadable) {
+        // The folder went between the look and the index run.
+        notesAccess = error.reason
+        tellUnreadable(error.reason)
+      } else {
+        toPage("chat:notice", `Indexing failed: ${message(error)}`)
+      }
+      lookAgainSoon(full)
+    }
   }
   toPage("notes:changed")
+  if (reindexAgain) {
+    const next = reindexAgain
+    reindexAgain = null
+    return reindex(next.full)
+  }
   // The fixed notes may have changed: have the model read them again now.
   warmModel()
+  keepSearchReady()
 }
 
 async function notesState() {
-  const folders = await notes.listFolders()
+  // The folder is not touched until it is known to be readable: a look at
+  // it while macOS's question is unanswered would not come back.
+  const reachable = notesAccess === "ok"
   const selected = settings.folders
-  const files = await notes.listFiles(selected)
+  const folders = reachable ? await notes.listFolders() : []
+  const big: string[] = []
+  const files = reachable ? [...(await notes.listFiles(selected, undefined, big)).keys()] : []
   const counts = notes.passageCounts()
   const skip = settings.skip
   const pinned = settings.pinned
   const voice = settings.voice
+  const out = leftOut(notes, noteFiles())
+  const exists = (relative: string) => fs.existsSync(path.join(settings.vault, relative))
+  // A ticked folder with no notes directly in it is listed with its tick,
+  // and one that is no longer there as "not found", as is a marked file
+  // that has gone, so that the tick or the mark can be taken off.
+  const otherTicked = reachable ? selected.filter((folder) => !folders.some((f) => f.path === folder)) : []
+  const goneFiles = reachable
+    ? [...new Set([...pinned, ...voice])].filter((file) => !files.includes(file) && !big.includes(file) && !exists(file))
+    : []
   return {
-    vault: VAULT_DIR,
+    vault: settings.vault,
+    access: notesAccess,
     index: notes.stats(),
     working: notes.isWorking(),
-    folders: folders.map((f) => ({ ...f, selected: selected.includes(f.path) })),
-    files: [...files.keys()].map((file) => ({
+    folders: [
+      ...otherTicked.map((folder) => ({ path: folder, files: 0, selected: true, missing: !exists(folder) })),
+      ...folders.map((f) => ({ ...f, selected: selected.includes(f.path), missing: false }))
+    ],
+    files: [...goneFiles, ...files, ...big].map((file) => ({
       path: file,
       passages: counts[file] ?? 0,
       included: !isSkipped(file, skip),
       pinned: pinned.includes(file),
-      voice: voice.includes(file)
+      voice: voice.includes(file),
+      tooLong: out.pinned.includes(file) || out.voice.includes(file),
+      overSize: big.includes(file),
+      missing: goneFiles.includes(file)
     }))
   }
 }
@@ -151,48 +468,72 @@ async function notesState() {
 // ---------- chat ----------
 
 // Streams the model's answer to `question` into a new assistant message.
-async function answer(question: string): Promise<void> {
+// `from.context` is material the question came out of (the text of a
+// screenshot) and `from.image` the screenshot itself. `from.search` is
+// what to look up in the notes when that is not the question itself; null
+// means do not search.
+async function answer(
+  question: string,
+  from: { context?: string; search?: string | null; image?: string } = {}
+): Promise<void> {
   const id = randomUUID()
-  toPage("chat:message", { id, role: "assistant", text: "", pending: true })
+  const mine = current
+  toPage("chat:message", { id, role: "assistant", text: "", pending: true, forHeard: working === "heard" })
   try {
-    let found: Awaited<ReturnType<typeof gatherNotes>> = null
-    try {
-      found = await gatherNotes(question)
-    } catch (error) {
-      toPage("chat:notice", `Answering without your notes: ${message(error)}`)
+    let found: Gathered | null = null
+    const search = from.search === undefined ? question : from.search
+    if (search !== null) {
+      try {
+        found = await gatherNotes(notes, noteFiles(), search)
+      } catch (error) {
+        // The pinned notes still go with the question; only the search of
+        // the other files is lost.
+        toPage("chat:notice", `Answering from your pinned notes only: ${message(error)}`)
+      }
     }
+    // Told to stop while still getting ready: do not start.
+    if (stopping.has(mine)) throw new Error("Cancelled.")
     if (found) toPage("chat:sources", { id, sources: found.sources })
-    await ollama.send(question, undefined, (piece) => toPage("chat:chunk", { id, piece }), {
-      voice: found?.voice,
-      pinned: found?.pinned,
-      passages: found?.passages
+    await ollama.send(question, from.image, (piece) => toPage("chat:chunk", { id, piece }), {
+      passages: found?.passages,
+      context: from.context
     })
     toPage("chat:done", { id })
   } catch (error) {
-    toPage("chat:error", { id, error: message(error) })
+    // An answer stopped on purpose (a newer question came in, or Reset)
+    // is not a failure. The page keeps what was written, marked as
+    // stopped, and drops the message if nothing was.
+    if (message(error) === "Cancelled.") toPage("chat:done", { id, stopped: true })
+    else toPage("chat:error", { id, error: message(error) })
   }
 }
 
-function refuseIfBusy(): boolean {
-  if (busy) toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
-  return busy
-}
-
+// A question the user typed. It takes priority over an answer to
+// something heard on the call, which is stopped to make way; the user's
+// own earlier question is not, and they are told to wait for it.
 async function ask(text: string): Promise<void> {
-  if (refuseIfBusy()) return
-  busy = true
-  try {
+  await stopHeard()
+  if (working !== null) {
+    toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
+    return
+  }
+  await run("typed", async () => {
     toPage("chat:message", { id: randomUUID(), role: "user", text })
     await answer(text)
-  } finally {
-    busy = false
-  }
+  })
 }
 
-async function screenshotAndAsk(): Promise<void> {
-  if (refuseIfBusy()) return
-  busy = true
-  try {
+// A screenshot of the question. Normally macOS reads the text in it and
+// the model answers from the text, which is fast. With `asPicture` the
+// model is shown the screenshot too, for a chart or a diagram: slower by
+// several seconds, since a picture is a great deal for a model to read.
+async function screenshotAndAsk(asPicture = false): Promise<void> {
+  await stopHeard()
+  if (working !== null) {
+    toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
+    return
+  }
+  await run("screenshot", async () => {
     let shot
     try {
       shot = await screenshots.capture(
@@ -211,39 +552,126 @@ async function screenshotAndAsk(): Promise<void> {
       return
     }
 
-    // Step 1: read the question out of the image, so there is text to
-    // search the notes with. Step 2: answer it like a typed question.
-    const id = randomUUID()
-    toPage("chat:message", { id, role: "user", text: "Reading the screenshot...", preview: shot.preview })
-    let question: string
-    try {
-      question = await ollama.transcribe(shot.image)
-    } catch (error) {
-      toPage("chat:update", { id, text: "Screenshot" })
-      toPage("chat:notice", message(error))
-      return
-    }
-    if (!question) {
-      toPage("chat:update", { id, text: "Screenshot" })
-      toPage("chat:notice", "The model could not read anything from the screenshot.")
-      return
-    }
-    toPage("chat:update", { id, text: question })
-    await answer(question)
-  } finally {
-    busy = false
-  }
+    const readable = shot.lines.join("").replace(/\s/g, "").length >= SCREEN_TEXT_MIN_CHARS
+    // With no text to go on (the text reader is missing or failed), the
+    // picture is all there is.
+    const picture = asPicture || !readable
+    const span = readable ? questionSpan(shot.lines) : null
+    const text = clipLines(shot.lines, SCREEN_TEXT_MAX_CHARS, span?.last).join("\n")
+    toPage("chat:message", {
+      id: randomUUID(),
+      role: "user",
+      text: span?.question ?? (picture ? "Screenshot, as a picture" : "Screenshot"),
+      preview: shot.preview
+    })
+    // The model is asked about the screen as a whole, not about the one
+    // sentence picked out above: on a coding task that sentence was only
+    // the closing "What is its time complexity?", and answering it alone
+    // lost the task. The picked sentence is shown in the chat and used to
+    // search the notes; with none there is nothing to search with, and
+    // the pinned notes go along as always.
+    const context = readable
+      ? SCREEN_CONTEXT.replace("{text}", () => text) + (picture ? ` ${SCREEN_PICTURE_NOTE}` : "")
+      : undefined
+    await answer(SCREEN_QUESTION, {
+      context,
+      search: span?.question ?? null,
+      image: picture ? shot.image() : undefined
+    })
+  })
 }
 
-function resetChat(): void {
+async function resetChat(): Promise<void> {
+  await stopEverything()
   ollama.reset()
+  // Costs nothing when the model still holds the fixed notes, and puts
+  // them back when it does not.
+  warmModel()
   toPage("chat:reset")
+}
+
+// ---------- listening ----------
+
+const listener = new Listener(
+  {
+    onQuestion: (question) => void heard(question),
+    onState: (state) => toPage("listen:state", state)
+  },
+  settings.listenAuto
+)
+
+// A question heard on the call.
+//
+// It takes the place of an answer to an earlier heard question: in a
+// conversation the newest question is the one that matters, and the
+// earlier one is often the first half of this one.
+//
+// It does not cut off an answer the user asked for themselves by typing or
+// by screenshot. It waits for that to finish and is answered then.
+async function heard(question: string): Promise<void> {
+  // If the earlier question's answer was still being written, this is most
+  // likely a follow-up to it ("And what did you learn from it?"), which
+  // means nothing alone. Stopping the answer also takes that question out
+  // of the conversation, so the two are asked together.
+  const earlier = await stopHeard()
+  const asking = earlier ? together(earlier, question) : question
+  if (working === "practice") {
+    toPage("chat:notice", `Heard "${question}" while a practice answer was being checked, so it was not answered.`)
+    return
+  }
+  if (working !== null) {
+    // Two heard while the user's own question is being answered wait as
+    // one, for the same reason.
+    const before = waitingQuestion
+    if (before && !stillMatters(before)) tellNotAnswered(before)
+    waitingQuestion = {
+      text: before && stillMatters(before) ? together(before.text, asking) : asking,
+      at: Date.now()
+    }
+    return
+  }
+  await run("heard", async () => {
+    heardInFlight = asking
+    try {
+      toPage("chat:message", { id: randomUUID(), role: "user", text: asking, heard: true })
+      await answer(asking)
+    } finally {
+      heardInFlight = null
+    }
+  })
+}
+
+// The "answer now" shortcut: answers what was last said, whether or not
+// it sounded like a question.
+function answerNow(): void {
+  if (!listener.getState().on) {
+    toPage("chat:notice", "Listening is off. Press Listen first.")
+    return
+  }
+  const said = listener.recent()
+  if (!said.text) toPage("chat:notice", "Nothing has been heard yet.")
+  else if (said.alreadyAsked && working === "heard") toPage("chat:notice", "That question is already being answered.")
+  else void heard(said.text)
+}
+
+function toggleListening(): void {
+  listener.toggle()
+  // A call is about to start: have the model ready for its first question.
+  if (listener.getState().starting) void keepLoaded()
 }
 
 // ---------- what the page may ask for ----------
 
+// The folder a vault file is in, the way the Notes panel names folders:
+// the vault's top level is "", not ".".
+const folderOf = (file: string) => {
+  const dir = path.dirname(file)
+  return dir === "." ? "" : dir
+}
+
 // Each handler checks its input. Paths are accepted only when they match a
-// folder or file the main process itself listed from the vault.
+// folder or file the main process itself listed from the vault, or, to
+// take a tick or a mark off, one that is in the settings.
 function registerIpc(): void {
   ipcMain.handle("chat:send", async (_event, text: unknown) => {
     if (typeof text !== "string" || !text.trim() || text.length > 20000) return
@@ -266,7 +694,12 @@ function registerIpc(): void {
     if (typeof name !== "string" || !installed.includes(name)) {
       return { ok: false, error: "That model is not installed in Ollama." }
     }
+    await stopEverything()
+    const previous = ollama.getModel()
     ollama.reset()
+    // The model being left is let go at once: two models in memory
+    // together is more than a 24 GB Mac has to spare.
+    if (previous !== name) void ollama.unload()
     ollama.setModel(name)
     settings.model = name
     toPage("chat:reset")
@@ -278,13 +711,15 @@ function registerIpc(): void {
 
   ipcMain.handle("notes:setFolder", async (_event, change: unknown) => {
     const { path: folder, selected } = (change ?? {}) as { path?: unknown; selected?: unknown }
+    if (typeof folder !== "string" || typeof selected !== "boolean") return
+    // A ticked folder that is no longer there can still be unticked.
     const known = (await notes.listFolders()).map((f) => f.path)
-    if (typeof folder !== "string" || !known.includes(folder) || typeof selected !== "boolean") return
+    if (!known.includes(folder) && (selected || !settings.folders.includes(folder))) return
     const folders = settings.folders.filter((f) => f !== folder)
     if (selected) folders.push(folder)
     settings.folders = folders
-    settings.pinned = settings.pinned.filter((p) => folders.includes(path.dirname(p)))
-    settings.voice = settings.voice.filter((p) => folders.includes(path.dirname(p)))
+    settings.pinned = settings.pinned.filter((p) => folders.includes(folderOf(p)))
+    settings.voice = settings.voice.filter((p) => folders.includes(folderOf(p)))
     void reindex()
   })
 
@@ -295,8 +730,20 @@ function registerIpc(): void {
       pinned?: unknown
       voice?: unknown
     }
-    const listed = [...(await notes.listFiles(settings.folders)).keys()]
-    if (typeof file !== "string" || !listed.includes(file)) return
+    if (typeof file !== "string") return
+    // A file over 2 MB is listed so that it can be left out, and can be
+    // given no other mark: it is never read.
+    const big: string[] = []
+    const listed = [...(await notes.listFiles(settings.folders, undefined, big)).keys(), ...big]
+    if (big.includes(file) && (pinned === true || voice === true)) return
+    if (!listed.includes(file)) {
+      // A marked file that is no longer there can have its mark taken off,
+      // and nothing else.
+      if (pinned === false) settings.pinned = settings.pinned.filter((p) => p !== file)
+      if (voice === false) settings.voice = settings.voice.filter((p) => p !== file)
+      if (pinned === false || voice === false) void reindex()
+      return
+    }
 
     if (typeof included === "boolean") {
       let skip = settings.skip
@@ -334,7 +781,51 @@ function registerIpc(): void {
   })
 
   ipcMain.handle("notes:reindex", (_event, full: unknown) => {
+    // Asked for by hand: if the folder cannot be read, say so again, and
+    // go back to looking every 15 seconds, however long it has been.
+    toldUnreadable = null
+    waitingForNotesSince = null
     void reindex(full === true)
+  })
+
+  // Lets the user point the app at another vault folder. The index and
+  // every notes choice belong to one vault, so after a change the app
+  // restarts with a clean slate for the new one.
+  ipcMain.handle("notes:chooseVault", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "Choose your notes folder (Obsidian vault)",
+      defaultPath: fs.existsSync(settings.vault) ? settings.vault : app.getPath("documents"),
+      properties: ["openDirectory"]
+    })
+    const chosen = result.filePaths[0]
+    if (result.canceled || !chosen || path.resolve(chosen) === path.resolve(settings.vault)) return false
+    // The index and the practice sessions must stay outside the vault. A
+    // folder that holds either would stop the app starting, so refuse it.
+    const holdsAppFiles = [notes.stats().dir, practice.getDir()].some((own) => {
+      const inside = path.relative(path.resolve(chosen), path.resolve(own))
+      return !inside.startsWith("..") && !path.isAbsolute(inside)
+    })
+    if (holdsAppFiles) {
+      toPage("chat:notice", "That folder contains the app's own files, so it cannot be the notes folder.")
+      return false
+    }
+    settings.changeVault(path.resolve(chosen))
+    if (DEV_URL) {
+      // Run from source, the page comes from a server that `npm start`
+      // shuts down when the app quits. A relaunched app would come up
+      // with no page and still hold the keyboard shortcuts, so here the
+      // app only quits and says how to start it again.
+      dialog.showMessageBoxSync({
+        message: "Notes folder changed",
+        detail: "The app will now close. Start it again with `npm start`."
+      })
+    } else {
+      // Started again as it was, except that listening only ever starts
+      // when someone asks for it.
+      app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== LISTEN_SWITCH) })
+    }
+    app.quit()
+    return true
   })
 
   // Practice mode. start and answer return an error to show, or null.
@@ -344,25 +835,15 @@ function registerIpc(): void {
     if (typeof role !== "string" || role.trim().length < 3 || role.length > 4000) {
       return "Describe the role in a few words first."
     }
-    if (busy) return "Still answering the last question. Reset the chat to stop it."
-    busy = true
-    try {
-      await practice.start(role.trim())
-    } finally {
-      busy = false
-    }
+    if (working !== null) return "Still answering the last question. Reset the chat to stop it."
+    await run("practice", () => practice.start(role.trim()))
     return null
   })
 
   ipcMain.handle("practice:answer", async (_event, text: unknown) => {
     if (typeof text !== "string" || !text.trim() || text.length > 20000) return "Type an answer first."
-    if (busy) return "Still working on the last request."
-    busy = true
-    try {
-      await practice.answer(text.trim())
-    } finally {
-      busy = false
-    }
+    if (working !== null) return "Still working on the last request."
+    await run("practice", () => practice.answer(text.trim()))
     return null
   })
 
@@ -389,15 +870,47 @@ function registerIpc(): void {
     }
   })
 
+  // Listening to the call.
+  ipcMain.handle("listen:state", () => listener.getState())
+  ipcMain.handle("listen:toggle", () => toggleListening())
+  ipcMain.handle("listen:auto", (_event, on: unknown) => {
+    if (typeof on !== "boolean") return
+    settings.listenAuto = on
+    listener.setAuto(on)
+  })
+  ipcMain.handle("listen:answerNow", () => answerNow())
+
   ipcMain.handle("app:shortcuts", () => SHORTCUTS)
+  ipcMain.handle("app:ready", () => {
+    pageReady = true
+    for (const notice of heldNotices.splice(0)) toPage("chat:notice", notice)
+  })
   ipcMain.handle("app:quit", () => app.quit())
 }
 
+// A shortcut another program already holds for itself alone cannot be
+// taken: says which, so that it is not found out in a call. (A second copy
+// of this app is not such a program: macOS lets both have the keys.)
 function registerShortcuts(): void {
-  globalShortcut.register(SHORTCUTS.toggleWindow, () => windows.toggleMainWindow())
-  globalShortcut.register(SHORTCUTS.screenshot, () => void screenshotAndAsk())
-  globalShortcut.register(SHORTCUTS.resetChat, () => resetChat())
-  globalShortcut.register(SHORTCUTS.quit, () => app.quit())
+  const taken = (
+    [
+      [SHORTCUTS.toggleWindow, () => toggleWindow()],
+      [SHORTCUTS.screenshot, () => void screenshotAndAsk()],
+      [SHORTCUTS.screenshotPicture, () => void screenshotAndAsk(true)],
+      [SHORTCUTS.listen, () => toggleListening()],
+      [SHORTCUTS.answerNow, () => answerNow()],
+      [SHORTCUTS.resetChat, () => void resetChat()],
+      [SHORTCUTS.quit, () => app.quit()]
+    ] as const
+  )
+    .filter(([keys, run]) => !globalShortcut.register(keys, run))
+    .map(([keys]) => keys)
+  if (taken.length > 0) {
+    toPage(
+      "chat:notice",
+      `Another program already uses ${taken.join(", ")}, so ${taken.length === 1 ? "that shortcut does" : "those shortcuts do"} nothing here. The menu-bar item FC offers the same actions.`
+    )
+  }
 }
 
 // The menu-bar item. With the Dock icon hidden this is the app's only
@@ -408,39 +921,103 @@ function createTray(): void {
   tray.setToolTip("Free Cluely")
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Show window", click: () => windows.centerAndShowWindow() },
-      { label: "Show or hide", accelerator: SHORTCUTS.toggleWindow, click: () => windows.toggleMainWindow() },
+      { label: "Show window", click: () => showWindow() },
+      { label: "Show or hide", accelerator: SHORTCUTS.toggleWindow, click: () => toggleWindow() },
       { type: "separator" },
-      { label: "Screenshot and answer", accelerator: SHORTCUTS.screenshot, click: () => void screenshotAndAsk() },
-      { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => resetChat() },
+      { label: "Screenshot the main display and answer", accelerator: SHORTCUTS.screenshot, click: () => void screenshotAndAsk() },
+      {
+        label: "Screenshot as a picture (charts, diagrams)",
+        accelerator: SHORTCUTS.screenshotPicture,
+        click: () => void screenshotAndAsk(true)
+      },
+      { label: "Listen to the call (on or off)", accelerator: SHORTCUTS.listen, click: () => toggleListening() },
+      { label: "Answer what was just said", accelerator: SHORTCUTS.answerNow, click: () => answerNow() },
+      { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => void resetChat() },
       { type: "separator" },
       { label: "Quit", accelerator: SHORTCUTS.quit, click: () => app.quit() }
     ])
   )
 }
 
+// The menu, which nobody sees (the app has no Dock icon) but whose keys
+// work while the window has the keyboard. Electron's own would let a stray
+// Cmd+W close the window in the middle of a call and Cmd+R empty the chat;
+// this one has quitting and the editing keys, and in development the page
+// tools.
+function setMenu(): void {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { label: app.name, submenu: [{ role: "quit" }] },
+      { role: "editMenu" },
+      ...(DEV_URL ? [{ role: "viewMenu" as const }] : [])
+    ])
+  )
+}
+
+// Started with this, the app begins listening at once:
+// open -a "Free Cluely" --args --listen
+// Only for when you are at the Mac: the first time, macOS has a question
+// to ask, and it must not be left unanswered (see Listener.ts).
+const LISTEN_SWITCH = "--listen"
+
+// Whether this is the only copy of the app open. macOS hands a global
+// shortcut to every app that asks for it, so with two copies open one press
+// of Listen would start listening in both, two requests to macOS at once.
+// A second copy (the app run from source beside the installed one, say)
+// therefore takes no shortcuts, starts no listening by itself and leaves
+// the model alone when it quits, and says so; the first copy shows its
+// window. The second is not turned away: after a crash the record of the
+// first copy can be out of date, and an app that will not open is worse.
+// The lock is asked for once the app is running, because a copy refused
+// it any earlier never finished starting.
+let onlyCopy = true
+app.on("second-instance", () => showWindow())
+
 registerIpc()
 
 app.whenReady().then(() => {
-  windows.createWindow()
+  setMenu()
+  openWindow()
   createTray()
-  registerShortcuts()
+  onlyCopy = app.requestSingleInstanceLock()
+  if (onlyCopy) {
+    registerShortcuts()
+  } else {
+    toPage(
+      "chat:notice",
+      "Another copy of Free Cluely is open, so this copy's keyboard shortcuts are off (its FC menu still works). Quit one of them."
+    )
+  }
+  // Have the model read the notes as last indexed while the notes folder
+  // is looked at: on a first run macOS can hold that look up for as long
+  // as its question waits for an answer.
+  warmModel()
   // Pick up notes that changed since the last run. Unchanged files are
   // skipped, so this normally takes a moment.
   void reindex()
+  setInterval(() => void keepLoaded(), 5 * 60 * 1000)
+  if (onlyCopy && process.argv.includes(LISTEN_SWITCH)) toggleListening()
 })
 
 app.on("activate", () => {
-  if (windows.getMainWindow() === null) windows.createWindow()
+  if (windows.getMainWindow() === null) openWindow()
 })
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit()
 })
 
+// On the way out, ask Ollama to let go of the model, so its memory (many
+// gigabytes) is free at once instead of half an hour later. The quit is
+// not held up for that request, which is handed to a program of its own.
+// Holding the quit until Ollama replied worked from the app's own Quit,
+// but when macOS asked the app to quit (a restart, a log-out, `kill`) it
+// left the app running with no window and its shortcuts still taken.
 app.on("will-quit", () => {
   globalShortcut.unregisterAll()
+  listener.stop()
   ollama.cancel()
+  if (onlyCopy) ollama.unloadOnExit()
   screenshots.clearAll()
 })
 

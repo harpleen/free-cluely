@@ -3,7 +3,8 @@ import { contextBridge, ipcRenderer } from "electron"
 // The complete list of things the page may ask the main process to do.
 // There is no general-purpose "call anything" function. The notes functions
 // take a vault folder or file path, which the main process accepts only if
-// it matches one it listed from the vault itself. Types are in src/api.d.ts.
+// it matches one it listed from the vault itself, or, to take a tick or a
+// mark off, one in the settings. Types are in src/api.d.ts.
 
 function listen<T>(channel: string, callback: (payload: T) => void): () => void {
   const handler = (_event: unknown, payload: T) => callback(payload)
@@ -24,6 +25,7 @@ contextBridge.exposeInMainWorld("api", {
   setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean; voice?: boolean }) =>
     ipcRenderer.invoke("notes:setFile", change),
   reindexNotes: (full: boolean) => ipcRenderer.invoke("notes:reindex", full),
+  chooseVault: () => ipcRenderer.invoke("notes:chooseVault"),
   resizeWindow: (size: { width: number; height: number }) =>
     ipcRenderer.invoke("window:resize", size),
   getPractice: () => ipcRenderer.invoke("practice:state"),
@@ -35,7 +37,13 @@ contextBridge.exposeInMainWorld("api", {
   closePractice: () => ipcRenderer.invoke("practice:close"),
   revealPractice: () => ipcRenderer.invoke("practice:reveal"),
   onPractice: (cb: (state: unknown) => void) => listen("practice:state", cb),
+  getListening: () => ipcRenderer.invoke("listen:state"),
+  toggleListening: () => ipcRenderer.invoke("listen:toggle"),
+  setListenAuto: (on: boolean) => ipcRenderer.invoke("listen:auto", on),
+  answerNow: () => ipcRenderer.invoke("listen:answerNow"),
+  onListening: (cb: (state: unknown) => void) => listen("listen:state", cb),
   getShortcuts: () => ipcRenderer.invoke("app:shortcuts"),
+  ready: () => ipcRenderer.invoke("app:ready"),
   quit: () => ipcRenderer.invoke("app:quit"),
 
   onMessage: (cb: (m: unknown) => void) => listen("chat:message", cb),
@@ -44,7 +52,6 @@ contextBridge.exposeInMainWorld("api", {
   onError: (cb: (e: unknown) => void) => listen("chat:error", cb),
   onNotice: (cb: (text: unknown) => void) => listen("chat:notice", cb),
   onReset: (cb: () => void) => listen("chat:reset", cb),
-  onUpdate: (cb: (u: unknown) => void) => listen("chat:update", cb),
   onSources: (cb: (s: unknown) => void) => listen("chat:sources", cb),
   onNotesProgress: (cb: (p: unknown) => void) => listen("notes:progress", cb),
   onNotesChanged: (cb: () => void) => listen("notes:changed", cb)

@@ -1,19 +1,24 @@
 // Runs the app in development: `npm start`.
 //
-// 1. Compiles the main process (electron/*.ts -> dist-electron/).
-// 2. Starts the Vite server for the page on one port, and fails loudly if
+// 1. Builds the native helper if it is missing or out of date.
+// 2. Compiles the main process (electron/*.ts -> dist-electron/).
+// 3. Starts the Vite server for the page on one port, and fails loudly if
 //    that port is taken instead of quietly moving to another.
-// 3. Starts Electron, pointed at that server.
+// 4. Starts Electron, pointed at that server.
 //
 // Change the port with: FREE_CLUELY_PORT=5190 npm start
 
 import { execFileSync, spawn } from "node:child_process"
 import { createRequire } from "node:module"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 
 const require = createRequire(import.meta.url)
 const port = Number(process.env.FREE_CLUELY_PORT || 5180)
+const here = path.dirname(fileURLToPath(import.meta.url))
 
+execFileSync(process.execPath, [path.join(here, "build-native.mjs")], { stdio: "inherit" })
 execFileSync(process.execPath, [require.resolve("typescript/bin/tsc"), "-p", "electron/tsconfig.json"], {
   stdio: "inherit"
 })

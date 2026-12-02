@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { ANSWER_WORDS, CRITIQUE_TASK, PRACTICE_PROMPT, PRACTICE_QUESTIONS, QUESTIONS_TASK, RETRIEVE_COUNT, VAULT_DIR } from "./config"
+import { ANSWER_WORDS, CRITIQUE_TASK, PRACTICE_PROMPT, PRACTICE_QUESTIONS, QUESTIONS_TASK, RETRIEVE_COUNT } from "./config"
 import type { NotesIndex } from "./NotesIndex"
 import type { OllamaClient } from "./OllamaClient"
 
@@ -71,11 +71,13 @@ export class Practice {
     // The pinned files (facts) and the files never to search (pinned + voice).
     private readonly files: () => { pinned: string[]; exclude: string[] },
     private readonly dir: string,
-    private readonly changed: (state: PracticeState) => void
+    private readonly changed: (state: PracticeState) => void,
+    // The vault the notes are read from, so sessions can be kept out of it.
+    vault: string
   ) {
-    // Sessions hold the user's answers. They are written to this project,
-    // never into the vault, which the app only reads.
-    const inside = path.relative(VAULT_DIR, dir)
+    // Sessions hold the user's answers. They are written outside the vault,
+    // never into it: the app only reads the vault.
+    const inside = path.relative(vault, dir)
     if (!inside.startsWith("..") && !path.isAbsolute(inside)) {
       throw new Error("Practice sessions must not be saved inside the vault.")
     }

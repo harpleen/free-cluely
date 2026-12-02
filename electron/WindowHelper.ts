@@ -13,29 +13,24 @@ export class WindowHelper {
   private isWindowVisible: boolean = false
   private windowPosition: { x: number; y: number } | null = null
   private windowSize: { width: number; height: number } | null = null
-  private currentX: number = 0
-  private currentY: number = 0
 
   public setWindowDimensions(width: number, height: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
 
-    // Get current window position
     const [currentX, currentY] = this.mainWindow.getPosition()
 
-    // Get screen dimensions
-    const primaryDisplay = screen.getPrimaryDisplay()
-    const workArea = primaryDisplay.workAreaSize
+    // The display the window is on, which need not be the main one: the
+    // overlay can be kept on a second display that is not shared in a call.
+    const area = screen.getDisplayMatching(this.mainWindow.getBounds()).workArea
 
-    // Never wider than half the screen
-    const maxAllowedWidth = Math.floor(workArea.width * 0.5)
+    // Never wider than half that display
+    const maxAllowedWidth = Math.floor(area.width * 0.5)
 
-    // Ensure width doesn't exceed max allowed width and height is reasonable
     const newWidth = Math.min(width + 32, maxAllowedWidth)
     const newHeight = Math.ceil(height)
 
-    // Center the window horizontally if it would go off screen
-    const maxX = workArea.width - newWidth
-    const newX = Math.min(Math.max(currentX, 0), maxX)
+    // Keep the window's left and right edges on that display
+    const newX = Math.min(Math.max(currentX, area.x), area.x + area.width - newWidth)
 
     // Update window bounds
     this.mainWindow.setBounds({
@@ -48,7 +43,6 @@ export class WindowHelper {
     // Update internal state
     this.windowPosition = { x: newX, y: currentY }
     this.windowSize = { width: newWidth, height: newHeight }
-    this.currentX = newX
   }
 
   public createWindow(): void {
@@ -113,6 +107,26 @@ export class WindowHelper {
       callback(false)
     )
 
+    // The page may fetch only its own files. Text that someone else wrote
+    // reaches the model (a question on screen, words spoken on a call),
+    // and a model can be talked into ending an answer with a link to a
+    // picture on a stranger's server; loading that picture would tell the
+    // server whatever the link was made to carry. A built app is already
+    // held to its own files by its content security policy. This holds
+    // the same line when the app is run from source, where the page comes
+    // from the local page server and there is no such policy.
+    const own = DEV_URL ? [new URL(DEV_URL).origin, `ws://${new URL(DEV_URL).host}`] : []
+    contents.session.webRequest.onBeforeRequest((details, callback) => {
+      const url = details.url
+      const local =
+        url.startsWith("file://") ||
+        url.startsWith("data:") ||
+        url.startsWith("blob:") ||
+        url.startsWith("devtools://") ||
+        own.some((origin) => url === origin || url.startsWith(`${origin}/`))
+      callback({ cancel: !local })
+    })
+
     this.mainWindow.loadURL(startUrl).catch((err) => {
       console.error("Failed to load URL:", err)
     })
@@ -132,8 +146,6 @@ export class WindowHelper {
     const bounds = this.mainWindow.getBounds()
     this.windowPosition = { x: bounds.x, y: bounds.y }
     this.windowSize = { width: bounds.width, height: bounds.height }
-    this.currentX = bounds.x
-    this.currentY = bounds.y
 
     this.setupWindowListeners()
     this.isWindowVisible = true
@@ -146,8 +158,6 @@ export class WindowHelper {
       if (this.mainWindow) {
         const bounds = this.mainWindow.getBounds()
         this.windowPosition = { x: bounds.x, y: bounds.y }
-        this.currentX = bounds.x
-        this.currentY = bounds.y
       }
     })
 
@@ -168,10 +178,6 @@ export class WindowHelper {
 
   public getMainWindow(): BrowserWindow | null {
     return this.mainWindow
-  }
-
-  public isVisible(): boolean {
-    return this.isWindowVisible
   }
 
   public hideMainWindow(): void {
@@ -243,8 +249,6 @@ export class WindowHelper {
     // Update internal state
     this.windowPosition = { x: centerX, y: centerY }
     this.windowSize = { width: windowWidth, height: windowHeight }
-    this.currentX = centerX
-    this.currentY = centerY
   }
 
   public centerAndShowWindow(): void {

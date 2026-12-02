@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
-import type { ChatMessage, ModelState, NotesState, Shortcuts, Source } from "./api"
+import type { ChatMessage, ListenState, ModelState, NotesState, Shortcuts, Source } from "./api"
 import Practice from "./Practice"
 
 // "Career/My CV.docx" -> "My CV"
@@ -36,12 +36,16 @@ export default function App() {
   const [showNotes, setShowNotes] = useState(false)
   const [progress, setProgress] = useState("")
   const [practising, setPractising] = useState(false)
+  const [listening, setListening] = useState<ListenState>()
 
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const busy = messages.some((m) => m.pending)
+  // An answer to something heard on the call does not hold up the user's
+  // own question: typing one stops it and takes its place.
+  const typingBlocked = messages.some((m) => m.pending && !m.forHeard)
 
   const refreshModels = () => window.api.getModels().then(setModels)
   const refreshNotes = () => window.api.getNotes().then(setNotes)
@@ -49,6 +53,7 @@ export default function App() {
   // Load the shortcuts, models and notes once, and listen for events.
   useEffect(() => {
     window.api.getShortcuts().then(setShortcuts)
+    window.api.getListening().then(setListening)
     refreshModels()
     refreshNotes()
 
@@ -58,7 +63,16 @@ export default function App() {
     const stop = [
       window.api.onMessage((message) => setMessages((all) => [...all, message])),
       window.api.onChunk(({ id, piece }) => update(id, (m) => ({ ...m, text: m.text + piece }))),
-      window.api.onDone(({ id }) => update(id, (m) => ({ ...m, pending: false }))),
+      // An answer stopped before it wrote anything is taken out of the chat;
+      // one stopped part-way stays, marked as stopped.
+      window.api.onDone(({ id, stopped }) =>
+        setMessages((all) =>
+          all.flatMap((m) => {
+            if (m.id !== id) return [m]
+            return stopped && !m.text ? [] : [{ ...m, pending: false, stopped }]
+          })
+        )
+      ),
       window.api.onError(({ id, error }) =>
         update(id, (m) => ({ ...m, pending: false, failed: true, text: error }))
       ),
@@ -69,7 +83,6 @@ export default function App() {
         setMessages([])
         refreshModels()
       }),
-      window.api.onUpdate(({ id, text }) => update(id, (m) => ({ ...m, text }))),
       window.api.onSources(({ id, sources }) => update(id, (m) => ({ ...m, sources }))),
       window.api.onNotesProgress(({ done, total, file }) =>
         setProgress(done < total ? `Indexing ${done + 1} of ${total}: ${fileTitle(file)}` : "")
@@ -77,8 +90,12 @@ export default function App() {
       window.api.onNotesChanged(() => {
         setProgress("")
         refreshNotes()
-      })
+      }),
+      window.api.onListening(setListening)
     ]
+    // Notices raised while the page was loading have been held back until
+    // there was something here to show them.
+    window.api.ready()
     return () => stop.forEach((off) => off())
   }, [])
 
@@ -102,7 +119,7 @@ export default function App() {
 
   const send = () => {
     const text = input.trim()
-    if (!text || busy) return
+    if (!text || typingBlocked) return
     setInput("")
     window.api.sendChat(text)
     inputRef.current?.focus()
@@ -119,7 +136,7 @@ export default function App() {
   return (
     <div ref={containerRef} className="select-none px-2 py-1">
       {/* Bar */}
-      <div className="text-xs text-white/90 liquid-glass-bar py-1 px-3 flex items-center gap-3 draggable-area">
+      <div className="text-xs text-white/90 liquid-glass-bar py-1 px-3 flex items-center gap-2 draggable-area">
         <span className="text-[11px] leading-none whitespace-nowrap">
           Show/Hide <span className="text-white/60">{keys(shortcuts?.toggleWindow)}</span>
         </span>
@@ -127,6 +144,14 @@ export default function App() {
           Screenshot <span className="text-white/60">{keys(shortcuts?.screenshot)}</span>
         </span>
         <span className="flex-1" />
+        <button
+          className={`${barButton} whitespace-nowrap ${listening?.on ? "bg-red-500/70 hover:bg-red-500/80 text-white" : ""}`}
+          type="button"
+          title={`Listen to the sound this Mac is playing, such as a video call, and answer the questions asked in it (${keys(shortcuts?.listen)})`}
+          onClick={() => window.api.toggleListening()}
+        >
+          {listening?.on ? "Listening" : listening?.starting ? "Starting..." : "Listen"}
+        </button>
         <button
           className={`${barButton} ${practising ? "bg-white/30 text-white" : ""}`}
           type="button"
@@ -157,6 +182,50 @@ export default function App() {
           Quit
         </button>
       </div>
+
+      {/* Listening: the last words heard, and how questions get answered */}
+      {listening && (listening.on || listening.starting || listening.error) && (
+        <div className="mt-2 px-3 py-2 liquid-glass chat-container text-xs text-gray-800">
+          {listening.error ? (
+            <div className="text-red-900 select-text">{listening.error}</div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span
+                className={`inline-block w-2 h-2 rounded-full shrink-0 ${listening.on ? "bg-red-500 animate-pulse" : "bg-gray-400"}`}
+              />
+              {/* One line, and when the words do not fit it is the newest that
+                  stay in view: the line is pinned to its right-hand end. */}
+              <div className="flex-1 min-w-0 overflow-hidden flex justify-end select-text" title={listening.heard}>
+                <span className="whitespace-nowrap min-w-full">
+                  {listening.starting
+                    ? "Starting to listen... If macOS asks whether Free Cluely may record this computer's audio, click Allow."
+                    : listening.heard || "Listening to this Mac's sound. Nothing heard yet."}
+                </span>
+              </div>
+              <label
+                className="flex items-center gap-1 whitespace-nowrap"
+                title="Answer each question as soon as it has been asked. Off: answer only when you press Answer now"
+              >
+                <input
+                  type="checkbox"
+                  checked={listening.auto}
+                  onChange={(e) => window.api.setListenAuto(e.target.checked)}
+                />
+                Auto
+              </label>
+              <button
+                type="button"
+                className="px-2 py-1 rounded bg-gray-700/85 hover:bg-gray-800/85 text-white whitespace-nowrap disabled:opacity-50"
+                disabled={!listening.on}
+                title={`Answer what was just said, question or not (${keys(shortcuts?.answerNow)})`}
+                onClick={() => window.api.answerNow()}
+              >
+                Answer now
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Model picker */}
       {showModels && models && (
@@ -219,42 +288,100 @@ export default function App() {
                 : "Not indexed yet.")}
           </div>
 
+          <div className="flex items-center gap-2">
+            <div
+              className={`flex-1 truncate ${notes.access === "ok" ? "text-gray-600" : "text-red-800"}`}
+              title={notes.vault}
+            >
+              {notes.access === "ok"
+                ? "Notes folder: "
+                : notes.access === "missing"
+                  ? "Notes folder not found: "
+                  : notes.access === "not-allowed"
+                    ? "macOS has not allowed this app to read: "
+                    : "Waiting to read the notes folder: "}
+              {notes.vault}
+            </div>
+            <button
+              type="button"
+              className="px-2 py-1 rounded bg-white/60 hover:bg-white/80 border border-white/60 text-gray-700"
+              title="Choose another notes folder. The app restarts and your folder ticks start again"
+              onClick={() => window.api.chooseVault()}
+            >
+              Change
+            </button>
+          </div>
+
           <div className="font-semibold">Files in the ticked folders</div>
           <div className="max-h-40 overflow-y-auto rounded bg-white/50 border border-white/60 p-1 space-y-0.5">
-            {notes.files.length === 0 && <div className="text-gray-600 p-1">No folder is ticked.</div>}
+            {notes.files.length === 0 && (
+              <div className="text-gray-600 p-1">
+                {notes.access === "ok" ? "No folder is ticked." : "Shown once the notes folder can be read."}
+              </div>
+            )}
             {notes.files.map((f) => (
               <div key={f.path} className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={f.included}
+                  disabled={f.missing}
                   title="Include this file"
                   onChange={(e) => window.api.setNoteFile({ path: f.path, included: e.target.checked }).then(refreshNotes)}
                 />
                 <span className={`flex-1 truncate ${f.included ? "" : "text-gray-500 line-through"}`} title={f.path}>
                   {fileTitle(f.path)}
                 </span>
-                {f.included && <span className="text-gray-500">{f.passages}</span>}
+                {f.missing ? (
+                  <span
+                    className="text-red-800"
+                    title="Moved, renamed or deleted. Press its mark to take the mark off"
+                  >
+                    not found
+                  </span>
+                ) : f.overSize ? (
+                  <span className="text-red-800" title="Larger than 2 MB, so it is not read. Untick it, or save a smaller copy">
+                    over 2 MB
+                  </span>
+                ) : (
+                  f.included && <span className="text-gray-500">{f.passages}</span>
+                )}
                 <button
                   type="button"
-                  disabled={!f.included}
-                  title="Always include: send this whole file with every question"
+                  disabled={!f.included || f.overSize || (f.missing && !f.pinned)}
+                  title={
+                    f.pinned && f.tooLong
+                      ? "Pinned, but too long to send whole alongside the other pinned files, so it is searched instead. Unpin another file, or pin a shorter one"
+                      : "Always include: send this whole file with every question"
+                  }
                   className={`px-1.5 rounded border disabled:opacity-30 ${
-                    f.pinned ? "bg-amber-300 border-amber-400 text-amber-900" : "bg-white/60 border-white/60 text-gray-600"
+                    f.pinned && f.tooLong
+                      ? "bg-red-200 border-red-300 text-red-900"
+                      : f.pinned
+                        ? "bg-amber-300 border-amber-400 text-amber-900"
+                        : "bg-white/60 border-white/60 text-gray-600"
                   }`}
                   onClick={() => window.api.setNoteFile({ path: f.path, pinned: !f.pinned }).then(refreshNotes)}
                 >
-                  {f.pinned ? "Always" : "Pin"}
+                  {f.pinned ? (f.tooLong ? "Too long" : "Always") : "Pin"}
                 </button>
                 <button
                   type="button"
-                  disabled={!f.included}
-                  title="Voice: a note on how you speak. Answers about you are worded by its rules; it is not used for facts"
+                  disabled={!f.included || f.overSize || (f.missing && !f.voice)}
+                  title={
+                    f.voice && f.tooLong
+                      ? "Marked Voice, but too long to use. A voice note works best at around a dozen rules and one example"
+                      : "Voice: a note on how you speak. Answers about you are worded by its rules; it is not used for facts"
+                  }
                   className={`px-1.5 rounded border disabled:opacity-30 ${
-                    f.voice ? "bg-sky-300 border-sky-400 text-sky-900" : "bg-white/60 border-white/60 text-gray-600"
+                    f.voice && f.tooLong
+                      ? "bg-red-200 border-red-300 text-red-900"
+                      : f.voice
+                        ? "bg-sky-300 border-sky-400 text-sky-900"
+                        : "bg-white/60 border-white/60 text-gray-600"
                   }`}
                   onClick={() => window.api.setNoteFile({ path: f.path, voice: !f.voice }).then(refreshNotes)}
                 >
-                  Voice
+                  {f.voice && f.tooLong ? "Too long" : "Voice"}
                 </button>
               </div>
             ))}
@@ -272,12 +399,19 @@ export default function App() {
                 <span className="flex-1 truncate" title={f.path}>
                   {f.path || "(top level)"}
                 </span>
-                <span className="text-gray-500">{f.files}</span>
+                {f.missing ? (
+                  <span className="text-red-800" title="Moved, renamed or deleted. Untick it, and tick its new place">
+                    not found
+                  </span>
+                ) : (
+                  <span className="text-gray-500">{f.files}</span>
+                )}
               </label>
             ))}
           </div>
           <div className="text-gray-600">
-            A folder means the files directly in it, not its subfolders. Word and Markdown files are read; PDFs are not.
+            A folder means the files directly in it, not its subfolders. Markdown, text and Word (.docx) files of up to 2 MB
+            are read; older Word files (.doc) and PDFs are not.
           </div>
         </div>
       )}
@@ -292,7 +426,12 @@ export default function App() {
         >
           {messages.length === 0 ? (
             <div className="text-xs text-gray-700 text-center mt-6">
-              Type a question, or press {keys(shortcuts?.screenshot)} to screenshot one.
+              Type a question, press {keys(shortcuts?.screenshot)} to screenshot one, or {keys(shortcuts?.listen)} to
+              listen to a call.
+              <br />
+              <span className="text-gray-600">
+                For a chart or diagram, {keys(shortcuts?.screenshotPicture)} shows the model the picture itself.
+              </span>
               <br />
               <span className="text-gray-600">
                 Model: {models?.current ?? "..."}
@@ -318,16 +457,27 @@ export default function App() {
                     style={{ wordBreak: "break-word", lineHeight: 1.45 }}
                   >
                     {m.preview && <img src={m.preview} alt="Screenshot" className="rounded mb-1 max-h-32" />}
+                    {m.heard && <div className="text-[10px] text-gray-300 mb-0.5">Heard on the call</div>}
                     {m.role === "assistant" && !m.failed ? (
                       m.text ? (
                         <div className="md">
-                          <Markdown>{m.text}</Markdown>
+                          {/* No pictures and no links, only their words: an answer
+                              needs neither, a picture is a request to a server,
+                              and a link's address gets looked up before any click. */}
+                          <Markdown disallowedElements={["img", "a"]} unwrapDisallowed>
+                            {m.text}
+                          </Markdown>
                         </div>
-                      ) : (
+                      ) : m.pending ? (
                         <span className="animate-pulse text-gray-500">Thinking...</span>
+                      ) : (
+                        <span className="text-gray-500">The model gave no answer.</span>
                       )
                     ) : (
                       m.text
+                    )}
+                    {m.stopped && (
+                      <div className="mt-1 text-[10px] text-gray-500">Stopped: a newer question came in.</div>
                     )}
                     {m.role === "assistant" && m.sources && m.sources.length > 0 && (
                       <div className="mt-1.5 pt-1 border-t border-gray-300/70 text-[10px] text-gray-500">
@@ -350,15 +500,15 @@ export default function App() {
           <input
             ref={inputRef}
             className="flex-1 rounded-lg px-3 py-2 bg-white/40 text-gray-800 placeholder-gray-600 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400/60 border border-white/40"
-            placeholder={busy ? "Answering..." : "Type your question..."}
+            placeholder={typingBlocked ? "Answering..." : "Type your question..."}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            disabled={busy}
+            disabled={typingBlocked}
           />
           <button
             type="submit"
             className="px-3 py-2 rounded-lg bg-gray-700/85 hover:bg-gray-800/85 text-white text-xs disabled:opacity-50"
-            disabled={busy || !input.trim()}
+            disabled={typingBlocked || !input.trim()}
           >
             Send
           </button>

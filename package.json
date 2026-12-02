@@ -2,14 +2,17 @@
   "name": "free-cluely",
   "version": "2.0.0",
   "private": true,
-  "description": "Local interview-practice overlay. Ollama only; no cloud calls.",
+  "description": "Local interview overlay: answers typed, screenshotted and spoken questions from your own notes. Ollama only; no cloud calls.",
   "license": "Apache-2.0",
   "main": "./dist-electron/main.js",
   "scripts": {
     "start": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
-    "build": "rm -rf dist dist-electron && tsc -p electron/tsconfig.json && vite build",
-    "dist": "npm run build && electron-builder --mac --arm64"
+    "build:native": "node scripts/build-native.mjs",
+    "build": "rm -rf dist dist-electron && node scripts/build-native.mjs && tsc -p electron/tsconfig.json && vite build",
+    "dist": "npm run build && electron-builder --mac --arm64",
+    "test": "node scripts/build-native.mjs && tsc -p electron/tsconfig.json && node --test scripts/test-questions.mjs scripts/test-hearing.mjs scripts/test-notes.mjs scripts/test-listener.mjs scripts/test-listen.mjs",
+    "bench": "node scripts/bench.mjs"
   },
   "build": {
     "appId": "local.free-cluely",
@@ -22,11 +25,20 @@
     "directories": {
       "output": "release"
     },
+    "extraResources": [
+      {
+        "from": "dist-native/fc-helper",
+        "to": "fc-helper"
+      }
+    ],
     "mac": {
       "category": "public.app-category.productivity",
       "target": "dir",
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSAudioCaptureUsageDescription": "Free Cluely listens to the sound this Mac plays so that it can answer the questions asked on a call. The sound stays on this Mac."
+      }
     }
   },
   "devDependencies": {

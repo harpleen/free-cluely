@@ -127,7 +127,9 @@ export default function Practice() {
           <div className="px-3 py-2 rounded-xl bg-white/90 border border-gray-200/50 select-text max-h-80 overflow-y-auto">
             {turn.critique ? (
               <div className="md practice-critique">
-                <Markdown>{turn.critique.replace(/\n+(?=\*\*)/g, "\n\n")}</Markdown>
+                <Markdown disallowedElements={["img", "a"]} unwrapDisallowed>
+                  {turn.critique.replace(/\n+(?=\*\*)/g, "\n\n")}
+                </Markdown>
               </div>
             ) : (
               <span className="animate-pulse text-gray-500">Checking your answer against your notes...</span>

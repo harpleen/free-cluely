@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { EMBED_MODEL, OLLAMA_URL, VAULT_DIR } from "./config"
+import { EMBED_MODEL, OLLAMA_URL, PINNED_MAX_CHARS } from "./config"
 
 // A searchable copy of the chosen vault folders.
 //
@@ -21,7 +21,11 @@ const EMBED_BATCH = 16
 interface StoredChunk {
   heading: string
   text: string
-  vector: string // Float32Array, base64
+  vector: string // Float32Array, base64; empty for a scrap
+  // A short piece with no heading over it (a name at the top of a CV). It
+  // says too little to be worth finding by search, but it is part of the
+  // file, so it is kept for when the file is sent whole.
+  scrap?: true
 }
 
 interface StoredFile {
@@ -32,11 +36,15 @@ interface StoredFile {
 
 // Raised whenever the way files are split changes, so that an index built
 // the old way is rebuilt instead of being mixed with new passages.
-const INDEX_VERSION = 2
+// 3: short sections are no longer dropped (a pinned file lost "Languages:
+// English, French" that way, and so did every answer). 4: nor are
+// headings with nothing under them.
+const INDEX_VERSION = 4
 
 interface IndexData {
   version: number
   model: string
+  vault: string // the vault this index was built from
   updated: string | null
   files: Record<string, StoredFile> // key: path relative to the vault
 }
@@ -60,8 +68,8 @@ interface LoadedChunk {
   vector: Float32Array
 }
 
-function emptyIndex(): IndexData {
-  return { version: INDEX_VERSION, model: EMBED_MODEL, updated: null, files: {} }
+function emptyIndex(vault: string): IndexData {
+  return { version: INDEX_VERSION, model: EMBED_MODEL, vault, updated: null, files: {} }
 }
 
 function isIndexable(name: string): boolean {
@@ -125,7 +133,7 @@ function splitLong(text: string): string[] {
 
 // Markdown: a new passage at every heading. Word and plain text: a new
 // passage at every line in capitals, which is how CV sections are titled.
-function chunk(text: string, isMarkdown: boolean): { heading: string; text: string }[] {
+export function chunk(text: string, isMarkdown: boolean): { heading: string; text: string; scrap?: true }[] {
   let body = text.replace(/\r\n/g, "\n")
   if (isMarkdown) body = body.replace(/^---\n[\s\S]*?\n---\n/, "") // frontmatter
 
@@ -154,14 +162,30 @@ function chunk(text: string, isMarkdown: boolean): { heading: string; text: stri
     }
   }
 
-  const out: { heading: string; text: string }[] = []
-  for (const section of sections) {
+  // Every piece of the file is kept, in order, so that a pinned file is
+  // sent whole. A short piece under a heading is a fact ("Languages" over
+  // "English, French") and is searched like any other. So is a heading
+  // with nothing under it ("ENGLISH, FRENCH" in a Word CV, a bold line
+  // followed by another), unless the next heading carries it on as part of
+  // its own path ("Education" before "Education > BSc..."). A short piece
+  // with no heading is a scrap: kept, but not searched, unless it is all
+  // the file has ("One month." in a note called "Notice period").
+  const out: { heading: string; text: string; scrap?: true }[] = []
+  sections.forEach((section, at) => {
     const content = section.lines.join("\n").trim()
-    if (content.length < MIN_CHUNK_CHARS) continue
-    for (const piece of splitLong(content)) {
-      if (piece.length >= MIN_CHUNK_CHARS) out.push({ heading: section.heading, text: piece })
+    if (!content) {
+      const next = sections[at + 1]
+      if (section.heading && !next?.heading.startsWith(`${section.heading} > `)) {
+        out.push({ heading: section.heading, text: section.heading.split(" > ").pop() ?? section.heading })
+      }
+      return
     }
-  }
+    for (const piece of splitLong(content)) {
+      if (!section.heading && piece.length < MIN_CHUNK_CHARS) out.push({ heading: "", text: piece, scrap: true })
+      else out.push({ heading: section.heading, text: piece })
+    }
+  })
+  if (out.every((piece) => piece.scrap)) for (const piece of out) delete piece.scrap
   return out
 }
 
@@ -173,7 +197,9 @@ async function embed(inputs: string[]): Promise<Float32Array[]> {
     response = await fetch(`${OLLAMA_URL}/api/embed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: EMBED_MODEL, input: inputs, truncate: true })
+      // Kept in memory as long as the chat model is, so that the search
+      // for a question does not first wait for this model to load.
+      body: JSON.stringify({ model: EMBED_MODEL, input: inputs, truncate: true, keep_alive: "30m" })
     })
   } catch {
     throw new Error("Ollama is not running, so the notes cannot be searched.")
@@ -227,23 +253,52 @@ function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
 
 // ---------- the index ----------
 
+// Why the notes folder cannot be read. "not-allowed" is macOS's own
+// refusal: a folder under Documents, Desktop or Downloads is closed to an
+// app until the user says yes to macOS's question about it, or switches
+// the app on under Privacy & Security > Files & Folders. "missing" is
+// everything else: moved, renamed, or on a drive that is not attached.
+export class NotesUnreadable extends Error {
+  constructor(
+    readonly reason: "not-allowed" | "missing",
+    vault: string
+  ) {
+    super(
+      reason === "not-allowed"
+        ? `macOS has not allowed this app to read the notes folder (${vault}).`
+        : `the notes folder cannot be read (${vault}). The notes as last indexed are still in use.`
+    )
+  }
+}
+
 export class NotesIndex {
   private readonly file: string
-  private data: IndexData = emptyIndex()
+  private readonly dir: string
+  private readonly vault: string
+  private data: IndexData
   private chunks: LoadedChunk[] = []
   private working = false
 
-  constructor(private readonly dir: string) {
-    const inside = path.relative(VAULT_DIR, path.resolve(dir))
+  // `dir` is where the index is kept; `vault` is the folder the notes are
+  // read from. Both are absolute paths.
+  constructor(dir: string, vault: string) {
+    this.dir = dir
+    this.vault = vault
+    const inside = path.relative(vault, path.resolve(dir))
     if (!inside.startsWith("..") && !path.isAbsolute(inside)) {
       throw new Error("The index folder must not be inside the vault.")
     }
     this.file = path.join(dir, "index.json")
+    this.data = emptyIndex(vault)
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8")) as IndexData
-      if (saved.version === INDEX_VERSION && saved.model === EMBED_MODEL) this.data = saved
+      // An index built from another vault holds that vault's text under
+      // paths that mean something else here, so it is not reused.
+      if (saved.version === INDEX_VERSION && saved.model === EMBED_MODEL && saved.vault === vault) {
+        this.data = saved
+      }
     } catch {
-      // No index yet, or one from another model: start empty.
+      // No index yet, or one from another model or vault: start empty.
     }
     this.load()
   }
@@ -252,6 +307,7 @@ export class NotesIndex {
     this.chunks = []
     for (const [file, entry] of Object.entries(this.data.files)) {
       for (const c of entry.chunks) {
+        if (c.scrap) continue // part of the file, not something to search for
         this.chunks.push({ file, heading: c.heading, text: c.text, vector: decode(c.vector) })
       }
     }
@@ -276,7 +332,7 @@ export class NotesIndex {
     const walk = async (relative: string): Promise<void> => {
       let entries: fs.Dirent[]
       try {
-        entries = await fs.promises.readdir(path.join(VAULT_DIR, relative), { withFileTypes: true })
+        entries = await fs.promises.readdir(path.join(this.vault, relative), { withFileTypes: true })
       } catch {
         return
       }
@@ -292,26 +348,44 @@ export class NotesIndex {
     return found.sort((a, b) => a.path.localeCompare(b.path))
   }
 
-  // The indexable files directly inside the given folders.
-  async listFiles(folders: string[]): Promise<Map<string, fs.Stats>> {
+  // The indexable files directly inside the given folders. Folders that
+  // could not be read (renamed, moved, deleted) are added to `unreadable`,
+  // and files too big to be read to `tooBig`, when they are given.
+  async listFiles(folders: string[], unreadable?: string[], tooBig?: string[]): Promise<Map<string, fs.Stats>> {
     const files = new Map<string, fs.Stats>()
     for (const folder of folders) {
-      const absolute = path.join(VAULT_DIR, folder)
-      const inVault = path.relative(VAULT_DIR, absolute)
+      const absolute = path.join(this.vault, folder)
+      const inVault = path.relative(this.vault, absolute)
       if (inVault.startsWith("..") || path.isAbsolute(inVault)) continue
       let names: string[]
       try {
         names = await fs.promises.readdir(absolute)
       } catch {
+        unreadable?.push(folder)
         continue
       }
       for (const name of names.sort()) {
         if (!isIndexable(name)) continue
         const stat = await fs.promises.stat(path.join(absolute, name)).catch(() => null)
-        if (stat?.isFile() && stat.size <= MAX_FILE_BYTES) files.set(path.join(folder, name), stat)
+        if (!stat?.isFile()) continue
+        if (stat.size <= MAX_FILE_BYTES) files.set(path.join(folder, name), stat)
+        else tooBig?.push(path.join(folder, name))
       }
     }
     return files
+  }
+
+  // Whether the notes folder can be read now. It is listed, not merely
+  // looked at, because listing is the thing macOS guards. While macOS has
+  // its question on screen and unanswered, this does not return.
+  async vaultAccess(): Promise<"ok" | "not-allowed" | "missing"> {
+    try {
+      await fs.promises.readdir(this.vault)
+      return "ok"
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      return code === "EPERM" || code === "EACCES" ? "not-allowed" : "missing"
+    }
   }
 
   // Brings the index in line with the chosen folders, leaving out any file
@@ -322,59 +396,117 @@ export class NotesIndex {
     skip: string[] = [],
     options: { full?: boolean } = {},
     onProgress: (done: number, total: number, file: string) => void = () => {}
-  ): Promise<{ indexed: number; kept: number; removed: number; failed: string[] }> {
+  ): Promise<{
+    indexed: number
+    kept: number
+    removed: number
+    failed: string[]
+    failedFiles: string[]
+    gaveUp: boolean // the first files all failed: Ollama is down or has no embedding model
+    unreadable: string[]
+    tooBig: string[]
+  }> {
     if (this.working) throw new Error("Already indexing.")
     this.working = true
     try {
-      if (options.full) this.data = emptyIndex()
+      // If the notes folder itself cannot be read (macOS has not allowed
+      // it, or it has been moved, renamed, or is on a drive that is not
+      // attached), stop here and keep the index. Going on would find no
+      // files, take that to mean none are wanted any more, and wipe the
+      // index that answers are still being drawn from.
+      const access = await this.vaultAccess()
+      if (access !== "ok") throw new NotesUnreadable(access, this.vault)
+      // A full rebuild starts from nothing, and is built apart from the
+      // index in use, which answers go on being drawn from until the new
+      // one is swapped in at step 4. Any other run works on the index in
+      // use, a file at a time.
+      const previous = this.data
+      const target = options.full ? emptyIndex(this.vault) : this.data
 
       // 1. What should be in the index.
-      const wanted = await this.listFiles(folders)
+      const unreadable: string[] = []
+      const big: string[] = []
+      const wanted = await this.listFiles(folders, unreadable, big)
       for (const file of [...wanted.keys()]) {
         if (isSkipped(file, skip)) wanted.delete(file)
       }
+      const tooBig = big.filter((file) => !isSkipped(file, skip))
 
-      // 2. Drop what is no longer wanted.
+      // 2. Drop what is no longer wanted. A chosen folder that cannot be
+      // read is the same case as the whole notes folder above, one level
+      // down: its files stay in the index as they were, and the caller is
+      // told, so that a renamed folder does not silently take a pinned CV
+      // out of every answer.
+      const kept = (file: string) => {
+        const folder = path.dirname(file)
+        return unreadable.includes(folder === "." ? "" : folder)
+      }
+      if (target !== previous) {
+        for (const [file, entry] of Object.entries(previous.files)) if (kept(file)) target.files[file] = entry
+      }
       let removed = 0
-      for (const file of Object.keys(this.data.files)) {
-        if (!wanted.has(file)) {
-          delete this.data.files[file]
+      for (const file of Object.keys(target.files)) {
+        if (!wanted.has(file) && !kept(file)) {
+          delete target.files[file]
           removed++
         }
       }
 
       // 3. Index what is new or changed.
       const todo = [...wanted].filter(([file, stat]) => {
-        const have = this.data.files[file]
+        const have = target.files[file]
         return !have || have.mtimeMs !== stat.mtimeMs || have.size !== stat.size
       })
       const failed: string[] = []
+      const failedFiles: string[] = []
       let done = 0
+      let gaveUp = false
       for (const [file, stat] of todo) {
         onProgress(done, todo.length, file)
         try {
-          const text = await readText(path.join(VAULT_DIR, file))
+          const text = await readText(path.join(this.vault, file))
           const pieces = chunk(text, path.extname(file).toLowerCase() === ".md")
           const title = path.basename(file, path.extname(file))
-          const stored: StoredChunk[] = []
-          for (let i = 0; i < pieces.length; i += EMBED_BATCH) {
-            const batch = pieces.slice(i, i + EMBED_BATCH)
-            const vectors = await embed(
-              batch.map((p) => `search_document: ${title}${p.heading ? " - " + p.heading : ""}\n${p.text}`)
+          // Scraps are stored as they are; everything else gets a vector.
+          const searched = pieces.filter((p) => !p.scrap)
+          const vectors: Float32Array[] = []
+          for (let i = 0; i < searched.length; i += EMBED_BATCH) {
+            const batch = searched.slice(i, i + EMBED_BATCH)
+            vectors.push(
+              ...(await embed(batch.map((p) => `search_document: ${title}${p.heading ? " - " + p.heading : ""}\n${p.text}`)))
             )
-            batch.forEach((p, j) => stored.push({ ...p, vector: encode(vectors[j]) }))
           }
-          this.data.files[file] = { mtimeMs: stat.mtimeMs, size: stat.size, chunks: stored }
+          let next = 0
+          const stored: StoredChunk[] = pieces.map((p) =>
+            p.scrap ? { heading: "", text: p.text, vector: "", scrap: true } : { ...p, vector: encode(vectors[next++]) }
+          )
+          target.files[file] = { mtimeMs: stat.mtimeMs, size: stat.size, chunks: stored }
         } catch (error) {
           failed.push(`${file}: ${error instanceof Error ? error.message : String(error)}`)
+          failedFiles.push(file)
+          // A file that could not be read this time keeps the copy the
+          // index had of it, if it had one.
+          const before = previous.files[file]
+          if (before) target.files[file] = before
           // If the first three files all fail, the cause is Ollama, not the
           // files: stop instead of failing hundreds the same way.
-          if (failed.length === done + 1 && failed.length >= 3) break
+          if (failed.length === done + 1 && failed.length >= 3) {
+            gaveUp = true
+            break
+          }
         }
         done++
       }
 
+      // A full rebuild that got nowhere (Ollama is not running, or its
+      // embedding model is missing) must not replace a good index with an
+      // empty one: the index in use stays, and the caller is told.
+      if (target !== previous && gaveUp) {
+        throw new Error(`the index was left as it was, because Ollama could not read the files. ${failed[0]}`)
+      }
+
       // 4. Save, by writing a new file and swapping it in.
+      this.data = target
       this.data.updated = new Date().toISOString()
       fs.mkdirSync(this.dir, { recursive: true })
       const temporary = this.file + ".tmp"
@@ -382,7 +514,16 @@ export class NotesIndex {
       fs.renameSync(temporary, this.file)
       this.load()
       onProgress(todo.length, todo.length, "")
-      return { indexed: todo.length - failed.length, kept: wanted.size - todo.length, removed, failed }
+      return {
+        indexed: todo.length - failed.length,
+        kept: wanted.size - todo.length,
+        removed,
+        failed,
+        failedFiles,
+        gaveUp,
+        unreadable,
+        tooBig
+      }
     } finally {
       this.working = false
     }
@@ -391,26 +532,55 @@ export class NotesIndex {
   // How many passages each indexed file has.
   passageCounts(): Record<string, number> {
     const counts: Record<string, number> = {}
-    for (const [file, entry] of Object.entries(this.data.files)) counts[file] = entry.chunks.length
+    for (const [file, entry] of Object.entries(this.data.files)) {
+      counts[file] = entry.chunks.filter((c) => !c.scrap).length
+    }
     return counts
   }
 
+  // Has Ollama keep the embedding model in memory, when there is anything
+  // for it to search: files that are indexed and not among `sentWhole`.
+  // Without this the first searched question of a call waits a second for
+  // that model to load. Failing is harmless: the search itself reports it.
+  async keepSearchReady(sentWhole: string[]): Promise<void> {
+    if (!this.chunks.some((c) => !sentWhole.includes(c.file))) return
+    try {
+      await embed(["ready"])
+    } catch {
+      // Ollama is not running: the next search will say so.
+    }
+  }
+
   // The whole text of the pinned files, as indexed, for sending with every
-  // question. Capped so a large file cannot fill the model's context.
-  pinnedText(pinned: string[], maxChars = 8000): { file: string; text: string }[] {
+  // question. Together they may take `maxChars`, so that they cannot fill
+  // the model's memory. A file is sent whole or not at all: a file cut
+  // short would be answered from as though it were complete, and the part
+  // cut off could not be found by search either, since pinned files are
+  // left out of it. A file that does not fit stays in the search instead
+  // (see tooLong).
+  pinnedText(pinned: string[], maxChars = PINNED_MAX_CHARS): { file: string; text: string }[] {
     const out: { file: string; text: string }[] = []
     let room = maxChars
     for (const file of pinned) {
       const entry = this.data.files[file]
-      if (!entry || room <= 0) continue
-      const text = entry.chunks
-        .map((c) => (c.heading ? `${c.heading}\n${c.text}` : c.text))
-        .join("\n\n")
-        .slice(0, room)
+      if (!entry) continue
+      // A heading with nothing under it was stored with its own words as
+      // its text: said once, not twice.
+      const said = (c: StoredChunk) =>
+        !c.heading ? c.text : c.text === c.heading.split(" > ").pop() ? c.heading : `${c.heading}\n${c.text}`
+      const text = entry.chunks.map(said).join("\n\n")
+      if (text.length > room) continue
       room -= text.length
       out.push({ file, text })
     }
     return out
+  }
+
+  // The pinned files that are indexed but did not fit within `maxChars`
+  // alongside the ones before them.
+  tooLong(pinned: string[], maxChars = PINNED_MAX_CHARS): string[] {
+    const sent = new Set(this.pinnedText(pinned, maxChars).map((p) => p.file))
+    return pinned.filter((file) => this.data.files[file] && !sent.has(file))
   }
 
   // The passages closest in meaning to the question, best first. Leaves

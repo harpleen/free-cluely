@@ -1,10 +1,12 @@
 import { app } from "electron"
 import fs from "node:fs"
 import path from "node:path"
-import { DEFAULT_FOLDERS, DEFAULT_MODEL } from "./config"
+import { DEFAULT_FOLDERS, DEFAULT_MODEL, DEFAULT_VAULT_DIR } from "./config"
 
 interface SettingsData {
   model: string
+  // The Obsidian vault the notes are read from: an absolute path.
+  vault: string
   // Vault folders whose files are indexed, relative to the vault.
   folders: string[]
   // Files left out: any file whose vault-relative path starts with an entry.
@@ -14,6 +16,9 @@ interface SettingsData {
   // Files describing how the user speaks. Sent in full as the rules for
   // wording an answer; never used as a source of facts.
   voice: string[]
+  // While listening to a call: answer each question as soon as it has
+  // been asked, without waiting for the "answer now" shortcut.
+  listenAuto: boolean
 }
 
 const isStringList = (value: unknown): value is string[] =>
@@ -25,20 +30,24 @@ export class Settings {
   private readonly file = path.join(app.getPath("userData"), "settings.json")
   private data: SettingsData = {
     model: DEFAULT_MODEL,
+    vault: DEFAULT_VAULT_DIR,
     folders: [...DEFAULT_FOLDERS],
     skip: [],
     pinned: [],
-    voice: []
+    voice: [],
+    listenAuto: true
   }
 
   constructor() {
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8"))
       if (typeof saved.model === "string" && saved.model) this.data.model = saved.model
+      if (typeof saved.vault === "string" && path.isAbsolute(saved.vault)) this.data.vault = saved.vault
       if (isStringList(saved.folders)) this.data.folders = saved.folders
       if (isStringList(saved.skip)) this.data.skip = saved.skip
       if (isStringList(saved.pinned)) this.data.pinned = saved.pinned
       if (isStringList(saved.voice)) this.data.voice = saved.voice
+      if (typeof saved.listenAuto === "boolean") this.data.listenAuto = saved.listenAuto
     } catch {
       // No settings file yet: keep the defaults.
     }
@@ -49,6 +58,29 @@ export class Settings {
   }
   set model(name: string) {
     this.data.model = name
+    this.save()
+  }
+
+  get listenAuto(): boolean {
+    return this.data.listenAuto
+  }
+  set listenAuto(on: boolean) {
+    this.data.listenAuto = on
+    this.save()
+  }
+
+  get vault(): string {
+    return this.data.vault
+  }
+
+  // Points the app at another vault. Folder, file, pin and voice choices
+  // are paths inside the old vault, so they are cleared with it.
+  changeVault(dir: string): void {
+    this.data.vault = dir
+    this.data.folders = []
+    this.data.skip = []
+    this.data.pinned = []
+    this.data.voice = []
     this.save()
   }
 

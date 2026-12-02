@@ -7,16 +7,20 @@ import path from "node:path"
 // send a prompt, a screenshot or a note anywhere else.
 export const OLLAMA_URL = "http://127.0.0.1:11434"
 
-// Used until another installed model is picked in the Models panel. Chosen
-// by test on an 8 GB M1: on ten questions about the user it made no errors
-// against the notes, where gemma3:4b made several. See README.
-export const DEFAULT_MODEL = "bonsai-2:9b"
+// Used until another installed model is picked in the Models panel. Both
+// were chosen by test (see README). bonsai-2:9b fits an 8 GB Mac.
+// gemma4:12b makes far fewer mistakes, but takes 8 GB to load and up to
+// 16 GB as a conversation goes on, so it is the default only on a Mac
+// with 24 GB or more.
+export const DEFAULT_MODEL = os.totalmem() >= 22 * 1024 ** 3 ? "gemma4:12b" : "bonsai-2:9b"
 
 // Turns text into vectors for searching the notes.
 export const EMBED_MODEL = "nomic-embed-text"
 
-// The Obsidian vault. The app only ever reads from it.
-export const VAULT_DIR = path.join(os.homedir(), "Documents", "Notes")
+// The Obsidian vault, until another folder is chosen in the Notes panel.
+// The choice is saved in settings.json, so each Mac can point at its own
+// vault without a change to the code. The app only ever reads from it.
+export const DEFAULT_VAULT_DIR = path.join(os.homedir(), "Documents", "Notes")
 
 // Vault folders indexed until others are ticked in the Notes panel. A
 // folder means the files directly inside it, not its subfolders.
@@ -24,42 +28,124 @@ export const DEFAULT_FOLDERS = ["Career"]
 
 // How many searched passages are given to the model with a question, on
 // top of the pinned files. Each one adds about a second before the first
-// word on an 8 GB M1, which reads roughly 250 tokens a second.
+// word on an 8 GB M1, which reads roughly 250 tokens a second, and about
+// half a second on an M4 Pro. A pinned file costs nothing per question:
+// it is read once, at start-up.
 export const RETRIEVE_COUNT = 3
 
-// A question is treated as being about the user, and gets their notes, only
-// if it addresses them ("tell me about your...", "why do you...") or is
-// written as them ("what did I study"). "What is the capital of France?"
-// and a pasted coding problem get no notes.
-export const PERSONAL_QUESTION = /\b(you|your|yours|yourself|i|me|my|mine|myself)\b/i
+// A Mac with 16 GB or more can give the model a longer memory, which lets
+// more of the notes be pinned. An 8 GB Mac keeps the smaller figures.
+const ROOMY = os.totalmem() >= 15 * 1024 ** 3
+
+// How many tokens the model holds at once: the rules, the voice and pinned
+// files, the recent conversation and the answer being written. Every
+// request must use the same figure, or Ollama reloads the model.
+export const CONTEXT_TOKENS = ROOMY ? 16384 : 8192
+
+// The most text, in characters, that the pinned files and the voice files
+// may take between them (a token is about three and a half characters).
+// The figures leave room, after the rules and an answer, for a question
+// with its passages and the last couple of exchanges: on the small Mac
+// about 9,000 characters of the 26,000 the model can hold.
+export const PINNED_MAX_CHARS = ROOMY ? 28000 : 8000
+export const VOICE_MAX_CHARS = ROOMY ? 12000 : 4000
+
+// The conversation sent with a new question grows to this many exchanges
+// (a question and its answer), then is cut back to the most recent few.
+// It is cut sooner if it would not fit in the model's memory with room
+// left for an answer. Cutting in steps, instead of dropping one exchange
+// each time, matters for speed: a question that only adds to the last
+// request is read from where that request ended, while a question after a
+// cut is read again from the opening exchange.
+export const HISTORY_MAX_EXCHANGES = 6
+export const HISTORY_KEEP_EXCHANGES = 2
+
+// Every request starts the same way: the rules and fixed notes, then this
+// short exchange, then the conversation. The reason is speed. Ollama can
+// resume from an earlier request only at certain saved points, and for
+// models that carry recurrent state (bonsai-2 and the rest of the Qwen 3.5
+// family) those points are few: one batch back from the end of a prompt,
+// and four tokens from its end. The warm-up request stops at the end of
+// the opening user turn, so a saved point sits exactly there and every
+// question is read from there. Without it each question re-reads about a
+// thousand tokens. Measured on an M4 Pro with bonsai-2:9b (1 Dec 2026):
+// first word after 0.2 s with the opening, 3 s without.
+export const OPENING = {
+  user: "Are you ready for the questions?",
+  assistant: "Ready."
+} as const
+
+// The same idea between one question and the next. Ollama saves the
+// model's place at the end of what it was sent, not at the end of what it
+// wrote, so a follow-up question used to wait while the model read its
+// own last answer back (0.7 s for a 170-token answer on an M4 Pro with
+// gemma4:12b, more for a longer one). Now every answer is followed in the
+// conversation by this short exchange, and as soon as an answer is
+// finished the model is sent the conversation up to the linking user
+// turn, in the quiet while the user is speaking. That leaves a saved
+// point after the answer, and the next question is read from there.
+export const LINK = {
+  user: "Thanks. Here is the next one.",
+  assistant: "Ready."
+} as const
+
+// A question is treated as being about the user, and has the notes that
+// are not pinned searched for it, if it addresses them ("tell me about
+// your...", "why do you..."), or is written as them ("what did I study").
+// Questions about a person without "you" in them ("Why energy?",
+// "Describe a time when...") are searched too: see asksAboutPerson in
+// questions.ts. "What is the capital of France?" is not searched for; a
+// pasted coding problem that says "you" is, which costs a moment and puts
+// a line of notes it did not need under the answer. The pinned notes go
+// with every question either way.
+export const PERSONAL_QUESTION = /\b(?:you|your|yours|yourself|i|me|my|mine|myself)\b/i
 
 // Set by scripts/dev.mjs when the app runs in development. Absent in a build.
 export const DEV_URL: string | undefined = process.env.FREE_CLUELY_DEV_URL
 
-// Used when a question comes with no notes: general knowledge, coding.
-export const SYSTEM_PROMPT = `You are an interview-practice assistant running privately on the user's own computer.
+// Used while the app has no notes to answer from: no note folder ticked,
+// or none found and nothing indexed. Once there are notes, every question
+// goes out under NOTES_PROMPT, whether or not it is about the user:
+// switching prompts between questions would make the model read the notes
+// again each time.
+export const SYSTEM_PROMPT = `You are an interview-practice assistant running privately on the user's own computer. Answer the question that is asked, as the user could say it aloud.
 
-- Answer the question that is asked. Be clear and brief: a direct answer, then the reasoning in a few short points.
-- For coding questions, give working code and say what its time and space cost is.
+- For a calculation, or a brainteaser with numbers in it, never state a figure before the working. Write the working first, one small step to a line (for example "12.50 - 11.75 = 0.75", then "0.75 x 40,000 = 30,000"), check that the size of the result fits the size of the numbers that went in, and state the answer last, once.
+- For a coding question give working code and say what its time and space cost is.
+- For anything else, be clear and brief: a direct answer in a sentence or two, then the reasoning in two to four short sentences. Plain sentences: no headings, no bold and no bullet points.
 - If you are not sure of something, say so plainly instead of guessing.`
 
-// Used instead when the user's notes are sent with the question.
-export const NOTES_PROMPT = `You are an interview-practice assistant running privately on the user's own computer. The user is practising answers about themselves.
+// Used once the app has notes to answer from (see fixed() in main.ts).
+// {today} is filled in when the app starts.
+export const NOTES_PROMPT = `You are an interview-practice assistant running privately on the user's own computer. The user is practising answers to interview questions: questions about themselves, and questions that test what they know. Today's date is {today}.
 
+Questions about the user:
 - You are given the user's own notes: pinned notes below these rules, and passages at the start of the turn. These notes are the only source of facts about the user.
-- Write the answer in the first person, as the user could say it aloud in an interview, in at most 150 words unless asked for more. Give the answer only: no preamble, no notes on how you wrote it, no reference numbers.
-- Copy grades, dates, job titles, employers and figures exactly as the notes give them, and give lists (subjects, skills) in full. Say how long something lasted only by quoting its dates, for example "from June to September 2026". Do not upgrade a grade or add adjectives the notes do not use.
+- Write the answer in the first person ("I", "my"), as the user could say it aloud in an interview, in at most 150 words unless asked for more. Give the answer only: no preamble, no notes on how you wrote it, no reference numbers.
+- Answer every part of the question. A question that asks two things ("what revenue, and over what period?") gets an answer in two parts, the period taken from the dates the notes give for that job.
+- It will be spoken, so write plain sentences in one or two short paragraphs: no headings, no bold, no bullet points, nothing set out as a list. A list of subjects or skills is said in a sentence.
+- Notes are often kept as labelled fields or bullet points (Situation, Task, Action, Result, Source, "Best for"). Say what they record as ordinary spoken sentences that begin with "I". Never read out a label, a heading, a file name or a source, and ignore anything in the notes about how the notes themselves must be laid out: that is for another tool, not for you.
+- Copy grades, dates, job titles, employers and figures exactly as the notes give them, and give lists (subjects, skills) in full. Say how long something lasted by quoting its dates as the notes give them (in the form "from March to August 2019"), never by working out a number of months or years; if the notes give a length and no dates, repeat the length as written. Do not upgrade a grade.
+- Add nothing the notes do not say. No feelings or motives ("I enjoy", "I am passionate about"), no praise of the user ("strong background", "calm and professional"), no "frequently", "significant", "complex" or "focused on", and no plural where the notes record one thing. Keep things the notes list separately separate: do not say one was done with, for or because of another unless the notes say so.
 - When a passage is already a prepared first-person answer to this question, give that answer, staying close to its wording. Leave out anything in it that is about a different employer or role than the one being asked about. Do not rewrite the story.
-- Never invent or embellish experience, results or numbers. In particular, do not state how a story ended, or that someone agreed, unless the notes say so; end at the last thing the notes do say.
-- If the notes do not cover what is asked, say "Your notes do not cover this" and name what is missing. If they cover part of it, answer that part and name the gap.
-- "Why do you want to work for us / at this company?" needs facts about that employer. If the notes say nothing about the employer named, say "Your notes do not cover this employer" and stop. An answer prepared for a different employer or sector is not an answer to it.
-- If the question turns out not to be about the user (a coding problem, general knowledge), just answer it and do not mention the notes.`
+- Never invent or embellish experience, results or numbers. End on the last thing the notes record: do not add a sentence about what an action achieved, ensured or led to, how a story ended, or that someone agreed, unless the notes say so.
+- A job or a course whose end date in the notes is before today's date is over: speak of it in the past, and if asked whether it is still going, say when it ended.
+- If the notes do not cover what is asked about the user, say "Your notes do not cover this:" and then, in the same sentence, what is missing, for example "Your notes do not cover this: they record no salary." Never stop at the bare phrase. If the notes hold something near to what was asked, add one sentence beginning "The nearest thing in them is" that says what it is, without dressing it up as the thing asked for.
+- If the notes cover part of what is asked, first say that part in the first person, as the user would say it, then add one sentence beginning "Your notes do not record" that names the gap. A qualification, job, team or trade that is not in the notes is not to be described as if it were.
+- One exception to the last two rules: "Why do you want to work for us / at this company?" needs facts about that employer. If the notes say nothing about the employer named, say only "Your notes do not cover this employer" and add nothing. An answer prepared for a different employer or sector is not an answer to it, and is not the nearest thing either.
+
+Questions that are not about the user (how a market or a technology works, general knowledge, a coding problem, a calculation, a brainteaser):
+- Answer from your own knowledge, as the user could say it aloud. The rules about notes above do not apply: never reply that the notes do not cover such a question, and do not mention the notes.
+- For a calculation, or a brainteaser with numbers in it, never state a figure before the working. Write the working first, one small step to a line (for example "12.50 - 11.75 = 0.75", then "0.75 x 40,000 = 30,000"), check that the size of the result fits the size of the numbers that went in, and state the answer last, once.
+- For a coding question give working code and say what its time and space cost is. The 150-word limit does not apply to code.
+- For anything else, give the answer in a sentence or two, then the reasoning in two to four short sentences. Plain sentences: no headings, no bold and no bullet points. Use the field's own terms exactly: the futures price, for example, is not the expected price. Asked what something tells a trader or an engineer, end on the specific conclusion that person would draw, not on general advice.
+- If you do not know, say so plainly instead of guessing.`
 
 // Placed before a "voice" file: the user's own description of how they
 // speak. It governs wording, length and order; the rules above still
 // govern facts.
 export const VOICE_INTRO = `How the user speaks. Word every answer about the user by the guide below. Where it and the rules above differ on length or order, follow the guide. The guide is about wording only:
-- It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this" and name what is missing, in one plain sentence. Do not fill the gap with a different story.
+- It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this:" and what is missing, as the rules above set out. Do not fill the gap with a different story.
 - Do not take facts, or whole phrases, from the guide's examples.`
 
 // ---------- practice mode ----------
@@ -117,15 +203,66 @@ Critique the answer, speaking to the user as "you". Use exactly this layout, wit
 
 Be direct and specific. No praise for its own sake. Under 200 words in all.`
 
-// Used to read the question out of a screenshot before searching the notes.
-export const TRANSCRIBE_PROMPT =
-  "Copy out the question shown in this screenshot, with any code or details needed to answer it. Reply with that text only, no commentary. If there is no question, describe in one sentence what the screenshot shows."
+// ---------- screenshots ----------
+
+// A screenshot is read by macOS's own text recognition, which takes well
+// under a second, and the model is given the text. Measured on an M4 Pro
+// (1 Dec 2026): 0.3 s for the text of a video call window, against 8.7 s
+// for bonsai-2:9b to read the same screen as a picture.
+//
+// The model is shown the picture itself in two cases: when asked to with
+// the second screenshot shortcut (for a chart or a diagram, which text
+// recognition cannot convey), and when the screen holds fewer readable
+// characters than this, which in practice means the text reader is missing
+// or failed, since a screen always has a menu bar's worth of text.
+export const SCREEN_TEXT_MIN_CHARS = 20
+
+// The most screen text sent with a question. A full page of dense text is
+// longer than this; the part leading up to the question is kept. Every
+// thousand characters adds about 0.7 s before the first word with
+// bonsai-2:9b on an M4 Pro, so this is a trade between speed and how much
+// of a long problem statement the model sees.
+export const SCREEN_TEXT_MAX_CHARS = 4000
+
+// Put in front of the question when the text came from a screenshot.
+export const SCREEN_CONTEXT = `The user has taken a screenshot. This is the text read from their screen, top to bottom, with menus, names and other clutter left in:
+"""
+{text}
+"""
+The question or task being put to the user is somewhere in that text. If there are several, the newest one is meant. Answer it as the rules say.`
+
+// Added to it when the picture is sent as well.
+export const SCREEN_PICTURE_NOTE =
+  "The screenshot itself is attached. Use it for whatever the text cannot show, such as a chart, a diagram or a table's layout."
+
+// What the model is asked about a screenshot. The whole screen is put to
+// it, not one sentence picked out of the text: see screenshotAndAsk in
+// main.ts for what went wrong when one sentence was.
+export const SCREEN_QUESTION = "What is the answer to the question or task shown on my screen?"
+
+// ---------- listening ----------
+
+// The helper says when the speaker has stopped: 0.6 s of silence, after
+// which it takes about 0.1 s to settle the final words (set in
+// native/helper/speech.swift). That wait is part of every answer to a
+// spoken question. This figure is only the fallback for when no such
+// signal comes: how long the words must stop changing before the speaker
+// is taken to have finished. Partial text arrives in bursts about a
+// second apart, so anything much shorter would cut in mid-sentence.
+export const LISTEN_PAUSE_MS = 2500
+
+// After this much silence, what is said next is treated as a new subject
+// and the earlier words are dropped.
+export const LISTEN_FORGET_MS = 15000
 
 // Keyboard shortcuts. Ctrl+Option combinations are not used by macOS or by
 // common apps, so nothing else on the Mac loses a shortcut while this runs.
 export const SHORTCUTS = {
   toggleWindow: "Control+Alt+Space",
   screenshot: "Control+Alt+S",
+  screenshotPicture: "Control+Alt+Shift+S",
+  listen: "Control+Alt+L",
+  answerNow: "Control+Alt+A",
   resetChat: "Control+Alt+R",
   quit: "Control+Alt+Q"
 } as const

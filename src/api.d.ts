@@ -13,7 +13,19 @@ export interface ChatMessage {
   preview?: string
   pending?: boolean
   failed?: boolean
+  stopped?: boolean // an answer cut short because a newer question came in
   sources?: Source[]
+  heard?: boolean // a question heard on the call, not typed
+  forHeard?: boolean // an answer to such a question; typing a question of your own stops it
+}
+
+// Listening to the sound this Mac is playing, such as a video call.
+export interface ListenState {
+  on: boolean
+  starting: boolean
+  auto: boolean // answer each question as soon as it has been asked
+  heard: string // the last words heard
+  error: string | null
 }
 
 export interface ModelState {
@@ -23,11 +35,25 @@ export interface ModelState {
 }
 
 export interface NotesState {
-  vault: string
+  vault: string // the notes folder, an absolute path
+  // Whether the folder can be read: macOS keeps Documents, Desktop and
+  // Downloads closed to an app until the user says yes to its question.
+  access: "checking" | "ok" | "not-allowed" | "missing"
   index: { dir: string; files: number; chunks: number; updated: string | null }
   working: boolean
-  folders: { path: string; files: number; selected: boolean }[]
-  files: { path: string; passages: number; included: boolean; pinned: boolean; voice: boolean }[]
+  // `missing` is true for a ticked folder, or a file marked Pin or Voice,
+  // that is no longer there. It is listed so that its mark can be taken off.
+  folders: { path: string; files: number; selected: boolean; missing: boolean }[]
+  files: {
+    path: string
+    passages: number
+    included: boolean
+    pinned: boolean
+    voice: boolean
+    tooLong: boolean // marked Pin or Voice but too long to send whole
+    overSize: boolean // over 2 MB, so never read; listed so that it can be left out
+    missing: boolean
+  }[]
 }
 
 export interface PracticeTurn {
@@ -50,6 +76,9 @@ export interface PracticeState {
 export interface Shortcuts {
   toggleWindow: string
   screenshot: string
+  screenshotPicture: string
+  listen: string
+  answerNow: string
   resetChat: string
   quit: string
 }
@@ -67,6 +96,9 @@ declare global {
       setNoteFolder: (change: { path: string; selected: boolean }) => Promise<void>
       setNoteFile: (change: { path: string; included?: boolean; pinned?: boolean; voice?: boolean }) => Promise<void>
       reindexNotes: (full: boolean) => Promise<void>
+      // Opens a folder picker. Resolves true when a new vault was chosen,
+      // after which the app restarts.
+      chooseVault: () => Promise<boolean>
       resizeWindow: (size: { width: number; height: number }) => Promise<void>
       getPractice: () => Promise<PracticeState>
       startPractice: (role: string) => Promise<string | null>
@@ -77,16 +109,21 @@ declare global {
       closePractice: () => Promise<void>
       revealPractice: () => Promise<void>
       onPractice: (cb: (state: PracticeState) => void) => Unsubscribe
+      getListening: () => Promise<ListenState>
+      toggleListening: () => Promise<void>
+      setListenAuto: (on: boolean) => Promise<void>
+      answerNow: () => Promise<void>
+      onListening: (cb: (state: ListenState) => void) => Unsubscribe
       getShortcuts: () => Promise<Shortcuts>
+      ready: () => Promise<void> // the page is listening: send any notices held back for it
       quit: () => Promise<void>
 
       onMessage: (cb: (message: ChatMessage) => void) => Unsubscribe
       onChunk: (cb: (chunk: { id: string; piece: string }) => void) => Unsubscribe
-      onDone: (cb: (done: { id: string }) => void) => Unsubscribe
+      onDone: (cb: (done: { id: string; stopped?: boolean }) => void) => Unsubscribe
       onError: (cb: (failure: { id: string; error: string }) => void) => Unsubscribe
       onNotice: (cb: (text: string) => void) => Unsubscribe
       onReset: (cb: () => void) => Unsubscribe
-      onUpdate: (cb: (update: { id: string; text: string }) => void) => Unsubscribe
       onSources: (cb: (found: { id: string; sources: Source[] }) => void) => Unsubscribe
       onNotesProgress: (cb: (progress: { done: number; total: number; file: string }) => void) => Unsubscribe
       onNotesChanged: (cb: () => void) => Unsubscribe
