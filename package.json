@@ -11,6 +11,7 @@
     "build:native": "node scripts/build-native.mjs",
     "build": "rm -rf dist dist-electron && node scripts/build-native.mjs && tsc -p electron/tsconfig.json && vite build",
     "dist": "npm run build && electron-builder --mac --arm64",
+    "install-app": "node scripts/install-app.mjs",
     "test": "node scripts/build-native.mjs && tsc -p electron/tsconfig.json && node --test scripts/test-questions.mjs scripts/test-hearing.mjs scripts/test-notes.mjs scripts/test-listener.mjs scripts/test-listen.mjs",
     "bench": "node scripts/bench.mjs"
   },

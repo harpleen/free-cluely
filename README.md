@@ -190,7 +190,13 @@ Build the app once, and after any change to the code:
 npm run dist
 ```
 
-The app is written to `release/mac-arm64/Free Cluely.app`. Copy it to Applications and open it from there. It appears as **FC** in the menu bar. Keep one copy open at a time (not the installed app and `npm start` together). macOS would hand the same shortcuts to both, so a second copy says so and leaves its shortcuts off; its FC menu still works.
+Then, with Free Cluely quit, install it:
+
+```bash
+npm run install-app
+```
+
+This copies the app from `release/mac-arm64/` into Applications, in place of the copy there, and removes the build folder: left there, it would show in Spotlight and Launchpad as a second Free Cluely. Open the app from Applications. It appears as **FC** in the menu bar. Keep one copy open at a time (not the installed app and `npm start` together). macOS would hand the same shortcuts to both, so a second copy says so and leaves its shortcuts off; its FC menu still works.
 
 macOS asks for up to three permissions, each the first time it is needed:
 
