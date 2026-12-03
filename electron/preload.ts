@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("api", {
   onNotice: (cb: (text: unknown) => void) => listen("chat:notice", cb),
   onReset: (cb: () => void) => listen("chat:reset", cb),
   onSources: (cb: (s: unknown) => void) => listen("chat:sources", cb),
+  onCheck: (cb: (c: unknown) => void) => listen("chat:check", cb),
   onNotesProgress: (cb: (p: unknown) => void) => listen("notes:progress", cb),
   onNotesChanged: (cb: () => void) => listen("notes:changed", cb)
 })

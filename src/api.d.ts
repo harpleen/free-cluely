@@ -17,6 +17,7 @@ export interface ChatMessage {
   sources?: Source[]
   heard?: boolean // a question heard on the call, not typed
   forHeard?: boolean // an answer to such a question; typing a question of your own stops it
+  checking?: boolean // a program is being written and run to check the answer
 }
 
 // Listening to the sound this Mac is playing, such as a video call.
@@ -125,6 +126,7 @@ declare global {
       onNotice: (cb: (text: string) => void) => Unsubscribe
       onReset: (cb: () => void) => Unsubscribe
       onSources: (cb: (found: { id: string; sources: Source[] }) => void) => Unsubscribe
+      onCheck: (cb: (check: { id: string; running: boolean; note?: string | null }) => void) => Unsubscribe
       onNotesProgress: (cb: (progress: { done: number; total: number; file: string }) => void) => Unsubscribe
       onNotesChanged: (cb: () => void) => Unsubscribe
     }

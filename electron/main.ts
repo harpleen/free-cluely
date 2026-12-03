@@ -7,6 +7,7 @@ import path from "node:path"
 // Must be set before anything reads the settings.
 app.setPath("userData", path.join(app.getPath("appData"), "free-cluely"))
 
+import { PythonSandbox } from "./Calculator"
 import {
   DEV_URL,
   PINNED_MAX_CHARS,
@@ -45,7 +46,7 @@ function projectDir(inProject: string, fallback: string): string {
 }
 
 const settings = new Settings()
-const ollama = new OllamaClient(settings.model)
+const ollama = new OllamaClient(settings.model, new PythonSandbox())
 const screenshots = new ScreenshotHelper()
 const notes = new NotesIndex(projectDir(".index", "index"), settings.vault)
 const windows = new WindowHelper()
@@ -187,6 +188,9 @@ async function stopHeard(): Promise<string | null> {
 // Runs one request. Callers check `working` is null in the same breath as
 // calling this, so two can never run together.
 async function run(kind: Work, job: () => Promise<void>): Promise<void> {
+  // A code check still under way is dropped now, before anything is read or
+  // looked up for the new request.
+  ollama.dropCheck()
   working = kind
   const mine = ++requests
   current = mine
@@ -499,6 +503,10 @@ async function answer(
       context: from.context
     })
     toPage("chat:done", { id })
+    // A sum or a puzzle gets a second look, with the answer already on
+    // screen. Not one asked by screenshot: the words sent about a screenshot
+    // are not the question on it.
+    if (!from.context && !from.image) void secondLook(id, question)
   } catch (error) {
     // An answer stopped on purpose (a newer question came in, or Reset)
     // is not a failure. The page keeps what was written, marked as
@@ -506,6 +514,17 @@ async function answer(
     if (message(error) === "Cancelled.") toPage("chat:done", { id, stopped: true })
     else toPage("chat:error", { id, error: message(error) })
   }
+}
+
+// The code check on a question just answered (see OllamaClient.check). Not
+// waited for: the next question stops it.
+async function secondLook(id: string, question: string): Promise<void> {
+  let running = false
+  const note = await ollama.check(question, () => {
+    running = true
+    toPage("chat:check", { id, running })
+  })
+  if (running) toPage("chat:check", { id, running: false, note })
 }
 
 // A question the user typed. It takes priority over an answer to

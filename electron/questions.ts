@@ -7,6 +7,8 @@
 // without one are deliberately narrow, because a statement mistaken for a
 // question starts an answer nobody asked for.
 
+import { PERSONAL_QUESTION } from "./config"
+
 // Words an interviewer puts in front of a question without changing it:
 // "So, ...", "Great, thanks. And ...", "OK, next, ...", "Hi, ...".
 const FILLER =
@@ -240,14 +242,142 @@ export function closingQuestion(utterance: string, maxWords = 80): string | null
 const PERSON_OPENING = /^(?:why|describe|give|talk|walk|tell)\b/i
 const ASKS_HOW_THINGS_ARE = /^why\s+(?:do|does|did|is|are|was|were|would|will|can|could|should|shall|has|have|had|might|must)\b/i
 const STORY = /\b(?:a|an|one)\s+(?:time|example|situation|occasion|moment|instance)\b/i
+// "Give an exact answer.", "Give 3 significant figures.": the form the
+// answer should take. Short, and opening with "give", but about no one.
+// Only words about the form may come between: "Give the teamwork answer."
+// asks for a prepared one.
+const ANSWER_FORM =
+  /^give\s+(?:(?:it\s+)?(?:as|in|to)\s+)?(?:(?:an?|the|its|your)\s+)?(?:(?:exact|final|numerical|numeric|approximate|expected|simplified|\d+|(?:one|two|three|four|five|six)(?=\s+(?:significant|decimal)))\s+){0,2}(?:answers?|values?|decimal|fraction|significant figures|decimal places|lowest terms)\b/i
 
 // True when a sentence of the text asks about the person, though it does
 // not say "you": the notes are searched for such a question.
 export function asksAboutPerson(text: string): boolean {
   return sentences(text).some((sentence) => {
     const core = stripLeadIn(sentence)
-    return PERSON_OPENING.test(core) && !ASKS_HOW_THINGS_ARE.test(core) && (words(core) <= 5 || STORY.test(core))
+    if (!PERSON_OPENING.test(core) || ASKS_HOW_THINGS_ARE.test(core)) return false
+    return STORY.test(core) || (words(core) <= 5 && !ANSWER_FORM.test(core))
   })
+}
+
+// Whether a question is a sum or a puzzle that a short program could work
+// out (see the code check in OllamaClient.ts): it has figures to work from,
+// asks nothing about the person and is not a request to write a program. Of
+// the 270 tuning questions 259 pass (the installed app already got the other
+// 11 right in all three runs), and of the 25 questions about the CV only the
+// two sums. Its line is also shown only under an answer that works something
+// out (see check in OllamaClient.ts).
+const WRITE_CODE = /\b(?:write|implement|code|design)\b[^.?!]{0,60}\b(?:function|program|script|class|method|query|algorithm|code)\b|\btime complexity\b/i
+const ABOUT_THEM =
+  /\b(?:your (?:\w+ ){0,2}(?:experience|degree|roles?|jobs?|cv|background|strengths?|weakness(?:es)?|salary|career|interests?|motivations?|studies|grades?|achievements?|internships?)|(?:of|about) your (?:\w+ )?projects?|tell (?:me|us) about|yourself|have you (?:ever|managed|led)|(?:internships?|people|jobs|roles) (?:have|did) you|how much experience|did you|were you|why this (?:firm|company|bank|fund|desk|team|role|job)|why do you want|where do you (?:see|want|hope))\b/i
+// Their record asked for without "you" in the forms above, or in their own
+// words: "What was your GPA?", "What was my average?", "... on the CV?".
+const THEIR_RECORD =
+  /\b(?:my|mine|myself)\b|\b(?:was|were) your\b|\b(?:did|was|have|had|am) i\b|\b(?:CV|internships?|placement|dissertations?|GPA)\b/i
+// Something they did, asked after in the past tense: "the project you led",
+// "how much did ... you saved". "Worked" only of a place or a thing, since
+// "you worked 8 hours at ..." is a sum.
+const THEIR_PAST =
+  /\byou(?:'ve| have)? (?:led|ran|managed|saved|built|launched|delivered|achieved|improved|developed|studied|worked (?:on|at|with|in|for))\b/i
+// A request for a story from their past, in whichever sentence.
+const THEIR_STORY =
+  /\b(?:a|an|one)\s+(?:time|situation|occasion|instance|example)\s+(?:of\s+)?(?:when|where|that|you|in which)\b|\bexamples?\s+of\s+(?:when|where|how you|a time|times)\b|\btimes when you\b/i
+const NUMBER =
+  /\d+(?:[.,]\d+)*|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|twice|double|triple|dozen|quarter|third)\b/gi
+const IN_DIGITS = /\d+(?:[.,]\d+)*/g
+// Numbers that are no figures to work from: how long the answer should be,
+// a rating scale, the name of a bond, the year something happened.
+const NOT_FIGURES =
+  /\bin (?:(?:one|two|three|a few|\d+)(?: or (?:two|three|four))? )?(?:short )?(?:sentences?|words|bullet points|paragraphs?)\b|\b(?:give|name)(?: me| us)? (?:one|two|three|\d+)(?: or (?:two|three))? (?:examples?|reasons?|things)\b|\bon a scale (?:of|from) \w+ to \w+\b|\b\d+-(?:year|month)\b|\b(?:in|since|during|between)\s+(?:19|20)\d\d(?:\s+(?:and|to|or)\s+(?:19|20)\d\d)?\b/gi
+const figuresIn = (text: string, pattern = NUMBER) => text.replace(NOT_FIGURES, " ").match(pattern)?.length ?? 0
+const MATHS =
+  /\b(?:probability|odds|expected|average|mean|median|percent|per cent|ratio|equation|solve|integral|integrate|differentiate|derivative|matrix|determinant|vector|roots?|dice|die|coins?|cards?|how many|how much|how long|how far|how fast)\b|[=^√∫π%]/i
+// A puzzle with no figure in it, as against "What is a probability density?"
+// or "What is the biggest determinant of power prices?".
+const FIGURELESS = (text: string) =>
+  /\bprobability (?:that|of)\b/i.test(text) || (/\b(?:integral|determinant)\b/i.test(text) && /[=^√∫[]|\bd?x\b/i.test(text))
+
+export function wantsCheck(text: string): boolean {
+  if (WRITE_CODE.test(text) || ABOUT_THEM.test(text) || THEIR_RECORD.test(text) || THEIR_PAST.test(text)) return false
+  if (THEIR_STORY.test(text) || asksAboutPerson(text)) return false
+  // Put to or by someone ("Give me one strength and one weakness."), a
+  // number in words is as often a count of what is asked for as a figure to
+  // work from, so only figures in digits count.
+  const figures = figuresIn(text, PERSONAL_QUESTION.test(text) ? IN_DIGITS : NUMBER)
+  return figures >= 2 || (figures === 1 && MATHS.test(text)) || FIGURELESS(text)
+}
+
+// A question that only makes sense after the one before it ("And with three
+// dice?", "What is half of that?", "Good. So how much after three years?").
+// A program given those words alone would work out something else, so when
+// in doubt it is not checked: a missed check costs far less than a figure
+// worked from guesses.
+const REFERS_BACK =
+  /\b(?:instead|as before|the same (?:question|numbers?|thing)|previous (?:answer|question|one|number|figure|result|case)|that (?:answer|number|figure|case)|by another|do the same (?:with|for)|(?:add|subtract|take|multiply|divide|double|halve|square) (?:your|the)(?: last)? (?:answer|result|total)|(?:to|from) (?:your|the) (?:answer|result)|of the (?:answer|result))\b|\bpart \(?(?:[b-h]|[2-9])(?![\w'])/i
+// "Half of that", "15% off that": in the opening sentence there is nothing
+// yet for "that" to mean.
+const OF_THAT = /\b(?:times|of|off|to|from|by|on) that\b/i
+// Words an interviewer puts in front of a question without changing it. Not
+// "and", "but", "now" or "then", which say that it carries on.
+const APPROVING =
+  /^(?:(?:so|ok|okay|right|alright|well|great|good|nice|lovely|perfect|brilliant|excellent|fine|thanks|thank you|cool|sure|yes|yeah|yep|um|uh|er|erm)\b[\s,.!-]*)+/i
+const CARRIES_ON = /^(?:and|but|or|also|then|now|what if|how about|what about|same|again)\b/i
+// ... unless a whole sum ends it: "But first, what is 45 times 12?"
+const WHOLE_SUM =
+  /\bwhat(?:'s| is) \d[\d.,]*\s*(?:(?:%|percent|per cent)\s*)?(?:of\b|times\b|plus\b|minus\b|divided by\b|multiplied by\b|[x×*+/])\s*\d[\d.,]*(?:\s*%)?\s*\??$/i
+// "Good answer, and with ...": a remark in front of the word that carries on.
+const REMARK_FIRST = /^(?:[a-z']+\s+){0,2}[a-z']+,\s*(?=(?:and|but|now|then|what if|how about)\b)/i
+// "Make it 5 red and 3 blue.", "Suppose the rate is 6%": the same question
+// again with new figures.
+const REDOES = /^(?:make (?:it|that)|redo|try|say|suppose|for|with|if there (?:were|was|are|is))\b/i
+
+// "Talk me through how you got that.", "Are you sure?", "Show the working.":
+// a short question with next to no figures that points at something.
+const POINTS_AT =
+  /\b(?:that|those|them|it)\b|\byour (?:answer|working|figure|calculation)\b|\bis this (?:right|correct)\b|\b(?:the|your) (?:calculation|reasoning|working|maths|result|answer)\b(?! of\b)|\b(?:double[- ]?check|check the (?:maths|sums?))\b|^(?:round|express)\b|\bare you sure\b|\bhow did you get\b|^(?:why|how so)\W*$/i
+// "The probability that a die shows 6": this "that" points nowhere.
+const JOINING = /\b(probability|chance|odds|likelihood) that\b|\bhow likely is it that\b/gi
+const straightened = (text: string) => text.replace(/[’‘ʼ]/g, "'").trim()
+
+// The sentence a question opens with, past a short remark on what came
+// before ("Great answer.", "Thanks for that.").
+function opening(asked: string): string {
+  const first = sentences(asked)
+    .map((sentence) => sentence.replace(APPROVING, "").trim())
+    .find(
+      (sentence, i, all) =>
+        /[a-z0-9]/i.test(sentence) &&
+        (i === all.length - 1 || /\?\s*$/.test(sentence) || words(sentence) > 3 || /\d/.test(sentence))
+    )
+  return first?.replace(REMARK_FIRST, "") ?? ""
+}
+
+// True when the words themselves say a question carries on from one before:
+// "And with three dice?", "What is half of that?".
+export function opensAsFollowUp(text: string): boolean {
+  const asked = straightened(text)
+  if (REFERS_BACK.test(asked)) return true
+  const first = opening(asked)
+  return OF_THAT.test(first) || (CARRIES_ON.test(first) && !WHOLE_SUM.test(asked))
+}
+
+// True when a question plainly picks up the one before it. Only then is it
+// told what a check printed: told with every next question, the figure
+// coloured answers that had nothing to do with it (3 Dec 2026).
+export function picksUpEarlier(text: string): boolean {
+  const asked = straightened(text)
+  if (REFERS_BACK.test(asked)) return true
+  // "Now, tell me about yourself." moves on to the person.
+  if ((ABOUT_THEM.test(asked) || asksAboutPerson(asked)) && !POINTS_AT.test(asked)) return false
+  if (opensAsFollowUp(asked)) return true
+  return words(asked) <= 12 && figuresIn(asked) < 2 && POINTS_AT.test(asked.replace(JOINING, "$1"))
+}
+
+// True when a question asked after another may well need it, so that its
+// own words are not enough to work from: with one figure or none, the rest
+// of the set-up is most likely in the earlier question.
+export function leansOnEarlier(text: string): boolean {
+  const asked = straightened(text)
+  return picksUpEarlier(asked) || figuresIn(asked) < 2 || REDOES.test(asked.replace(APPROVING, ""))
 }
 
 // The last sentence in a piece of text that is itself a question.

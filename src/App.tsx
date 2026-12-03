@@ -85,6 +85,9 @@ export default function App() {
         refreshModels()
       }),
       window.api.onSources(({ id, sources }) => update(id, (m) => ({ ...m, sources }))),
+      window.api.onCheck(({ id, running, note }) =>
+        update(id, (m) => ({ ...m, checking: running, text: note ? m.text + note : m.text }))
+      ),
       window.api.onNotesProgress(({ done, total, file }) =>
         setProgress(done < total ? `Indexing ${done + 1} of ${total}: ${fileTitle(file)}` : "")
       ),
@@ -479,6 +482,9 @@ export default function App() {
                     )}
                     {m.stopped && (
                       <div className="mt-1 text-[10px] text-gray-500">Stopped: a newer question came in.</div>
+                    )}
+                    {m.checking && (
+                      <div className="mt-1 text-[10px] text-gray-500 animate-pulse">Checking by running code…</div>
                     )}
                     {m.role === "assistant" && m.sources && m.sources.length > 0 && (
                       <div className="mt-1.5 pt-1 border-t border-gray-300/70 text-[10px] text-gray-500">

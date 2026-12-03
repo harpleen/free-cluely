@@ -1,7 +1,16 @@
 import { spawn } from "node:child_process"
 
+import type { Calculator } from "./Calculator"
 import {
+  ANSWER_AND_CHECK_MS,
   ANSWER_MAX_TOKENS,
+  CHECK_AGAIN,
+  CHECK_BUDGET_MS,
+  CHECK_FOLLOW,
+  CHECK_NOTE,
+  CHECK_PROMPT,
+  CHECK_TEMPERATURE,
+  CHECK_TOKENS,
   CONTEXT_TOKENS,
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
@@ -12,6 +21,7 @@ import {
   SYSTEM_PROMPT,
   VOICE_INTRO
 } from "./config"
+import { leansOnEarlier, opensAsFollowUp, picksUpEarlier, wantsCheck } from "./questions"
 
 // How long Ollama keeps the model in memory after a request. Its default
 // is five minutes; a practice session has longer pauses than that, and a
@@ -48,8 +58,18 @@ interface ChatMessage {
 
 // A turn as it is remembered. `plain` is the user's question without the
 // screen text or note passages that were sent with it, for when the
-// conversation is cut back (see trim). It is never sent.
-type StoredMessage = ChatMessage & { plain?: string }
+// conversation is cut back (see trim). `checked` is what a program run to
+// check an answer printed, told to the model with a follow-up (see send).
+// `screen` marks a question asked about the screen; `followsOn` and
+// `afterScreen` say whether a question came after another, and after such a
+// one (see check). None is sent as it is.
+type StoredMessage = ChatMessage & {
+  plain?: string
+  checked?: string
+  screen?: boolean
+  followsOn?: boolean
+  afterScreen?: boolean
+}
 
 type WireMessage = ChatMessage | { role: "system"; content: string }
 
@@ -61,6 +81,57 @@ export interface FixedNotes {
   voice?: string
   pinned?: string
   any: boolean
+}
+
+// The program in a reply that was asked for one, once its block is closed.
+const codeIn = (reply: string): string | null => reply.match(/```(?:python3?|py)?[ \t]*\r?\n([\s\S]*?)```/i)?.[1] ?? null
+
+// An answer on screen that works something out.
+const SHOWS_WORKING = /[=≈]|\\approx/
+
+// Resolves when the signal is aborted, so that a wait can be given up.
+const givenUp = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+
+// A figure with a long fraction, taken whole, thousands separators and
+// exponent included. One grouped some other way ("12_999.99...") is left.
+const LONG_FRACTION = /(?<![\d.,]|\d[ _'’   ])-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{9,}(?:e[-+]?\d+)?(?![\d.])/g
+
+// Rounds away the tail of a binary fraction ("2100.000000000051" is 2100):
+// of a figure printed to the full 15 digits or more, or one ending in a run
+// of noughts or nines. Ten significant figures, but never fewer than two
+// decimal places. Anything else is left as printed.
+function rounded(figure: string): string {
+  const [mantissa, exponent] = figure.split("e")
+  const [whole, fraction] = mantissa.split(".")
+  const leading = whole.replace(/\D/g, "").replace(/^0+/, "")
+  const digits = `${leading}${fraction}`.replace(/^0+/, "")
+  if ((digits.length < 15 && !/(?:0{6,}|9{6,})\d{0,4}$/.test(fraction)) || leading.length > 15) return figure
+  const value = Number(mantissa.replace(/,/g, ""))
+  let text =
+    Math.abs(value) >= 1 ? value.toFixed(Math.max(2, 10 - leading.length)) : String(Number(value.toPrecision(10)))
+  if (text.includes(".") && !text.includes("e")) text = text.replace(/\.?0+$/, "")
+  // Never rounded up to certainty: 1 - 0.5**40 is not 1.
+  if (/^-?(?:1|100)$/.test(text) && Math.abs(Number(text)) - Math.abs(value) > 8 * Number.EPSILON * Math.abs(value))
+    return figure
+  if (whole.includes(",")) text = text.replace(/^(-?\d+)/, (head) => head.replace(/\B(?=(?:\d{3})+$)/g, ","))
+  return exponent === undefined ? text : `${text}e${exponent}`
+}
+
+// A search that found nothing, or a sum that blew up, bare or in brackets or
+// after a label. "None of A to D" is an answer.
+const NOTHING =
+  /\bNone\b(?!\s+of\b)|\bnan\b|\bNaN\b|(?:^|[([{,=:]\s*)-?[£$€]?-?(?:inf|Infinity)\b(?!\s+of\b)|^(?:\[\]|\{\}|\(\)|set\(\))/
+
+// What a program gave as its answer: its last "ANSWER:" line, or else the
+// last line it printed, with long fractions rounded (see rounded). Null for
+// nothing, or too much to be an answer.
+export function printedAnswer(output: string): string | null {
+  const marked = [...output.matchAll(/ANSWER:[ \t]*(.+?)[ \t]*$/gm)].pop()?.[1]
+  const answer = (marked ?? output.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? "")
+    .replace(LONG_FRACTION, rounded)
+    .trim()
+  return answer && !NOTHING.test(answer) && answer.length <= 200 ? answer : null
 }
 
 // Talks to Ollama on this machine and nothing else. Holds the conversation
@@ -77,7 +148,10 @@ export class OllamaClient {
   private controller: AbortController | null = null
   private fixed: FixedNotes = { any: false }
 
-  constructor(private model: string) {}
+  constructor(
+    private model: string,
+    private readonly calculator: Calculator | null = null
+  ) {}
 
   getModel(): string {
     return this.model
@@ -124,6 +198,7 @@ export class OllamaClient {
     this.controller?.abort()
     this.controller = null
     this.dropSettle()
+    this.dropCheck()
   }
 
   // After an answer, the model is asked to read that answer back, in the
@@ -132,13 +207,14 @@ export class OllamaClient {
   // to the linking user turn and asks for a single token, which is
   // thrown away. It is dropped the moment anything else needs the model.
   private settling: AbortController | null = null
+  private settled: Promise<void> = Promise.resolve() // the last read-back
 
   private settle(system: string): void {
     this.dropSettle()
     const controller = new AbortController()
     this.settling = controller
     const messages = [...this.opened(system, this.history), { role: "user", content: LINK.user }]
-    void (async () => {
+    this.settled = (async () => {
       try {
         const extra = await this.extraOptions()
         await fetch(`${OLLAMA_URL}/api/chat`, {
@@ -165,6 +241,110 @@ export class OllamaClient {
   private dropSettle(): void {
     this.settling?.abort()
     this.settling = null
+  }
+
+  // A second look at a sum or a puzzle that has just been answered: the
+  // model is asked, with nothing but the question, for a program that works
+  // it out, and the program is run in the sandbox. Returns the line to show
+  // under the answer, or null when there is nothing to show: not that sort
+  // of question, no program, or one that did not finish. Dropped as soon as
+  // anything else needs the model.
+  private checking: AbortController | null = null
+  private askedAt = 0 // when the last question was sent
+
+  async check(question: string, onStart: () => void = () => {}): Promise<string | null> {
+    const answered = this.history[this.history.length - 1]
+    if (!this.calculator || this.controller || answered?.role !== "assistant") return null
+    const asked = this.history[this.history.length - 2]
+    // The program writer sees only this question. So no check of one that
+    // carries on from an earlier one, nor of any asked while a question about
+    // the screen is still remembered, which it may be about.
+    if (!wantsCheck(question) || opensAsFollowUp(question)) return null
+    if (asked?.afterScreen || (asked?.followsOn && leansOnEarlier(question))) return null
+    // A line goes only under an answer that works something out. One from the
+    // notes or from knowledge does not, and the program would have to make
+    // the facts up.
+    if (!SHOWS_WORKING.test(answered.content)) return null
+    const left = ANSWER_AND_CHECK_MS - (Date.now() - this.askedAt)
+    if (left <= 0) return null
+    this.dropCheck()
+    const controller = new AbortController()
+    this.checking = controller
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(CHECK_BUDGET_MS, left))])
+    try {
+      if (!(await this.calculator.available()) || signal.aborted) return null
+      onStart()
+      // The answer is read back first. Sent at the same moment, Ollama has
+      // served the check's short request ahead of the long read-back, and
+      // the next question then waited while the answer was read (3 Dec 2026).
+      await Promise.race([this.settled, givenUp(signal)])
+      if (signal.aborted) return null
+      const code = await this.program(question, signal)
+      if (code === null) return null
+      const result = await this.calculator.run(code, signal)
+      const printed = result.done ? printedAnswer(result.output) : null
+      // Not if something newer has the model, or the conversation moved on.
+      if (signal.aborted || printed === null || this.history[this.history.length - 1] !== answered) return null
+      // The model is told of it with a follow-up (see send).
+      answered.checked = printed
+      // Shown as code, so that "2**10" is not read as bold.
+      return CHECK_NOTE.replace("{answer}", () => printed.replace(/`/g, "'"))
+    } catch {
+      return null // only a second look: the answer stands without it
+    } finally {
+      if (this.checking === controller) this.checking = null
+    }
+  }
+
+  // Stops a check under way. Called as soon as anything newer starts, before
+  // it searches the notes or reads the screen.
+  dropCheck(): void {
+    this.checking?.abort()
+    this.checking = null
+  }
+
+  // The program the model writes for a question, or null if it wrote none.
+  // A program that was cut off or left open is asked for once more; a reply
+  // that finished without starting one is taken at its word. The requests
+  // carry nothing of the chat: no rules, no notes, no earlier answer.
+  private async program(question: string, signal: AbortSignal): Promise<string | null> {
+    const messages: WireMessage[] = [
+      { role: "system", content: CHECK_PROMPT },
+      { role: "user", content: question }
+    ]
+    const first = await this.write(messages, signal)
+    const code = codeIn(first.reply)
+    if (code !== null || signal.aborted) return signal.aborted ? null : code
+    if (!first.cut && !first.reply.includes("```")) return null
+    const again = await this.write(
+      [...messages, { role: "assistant", content: first.reply }, { role: "user", content: CHECK_AGAIN }],
+      signal
+    )
+    return signal.aborted ? null : codeIn(again.reply)
+  }
+
+  // One request for a program, stopped as soon as its code block closes.
+  // `cut` is true if the length limit ended it first.
+  private async write(messages: WireMessage[], signal: AbortSignal): Promise<{ reply: string; cut: boolean }> {
+    const enough = new AbortController()
+    let reply = ""
+    let cut = false
+    try {
+      await this.stream(
+        messages,
+        CHECK_TEMPERATURE,
+        AbortSignal.any([signal, enough.signal]),
+        (piece) => {
+          reply += piece
+          if (codeIn(reply) !== null) enough.abort()
+        },
+        () => (cut = true),
+        CHECK_TOKENS
+      )
+    } catch (error) {
+      if (!enough.signal.aborted) throw error
+    }
+    return { reply, cut }
   }
 
   async isRunning(): Promise<boolean> {
@@ -309,6 +489,7 @@ export class OllamaClient {
   // (curl, which every Mac has), which goes on after the app has gone. Like
   // every other request it goes to Ollama on this Mac and nowhere else.
   unloadOnExit(): void {
+    this.dropCheck()
     try {
       const child = spawn(
         "/usr/bin/curl",
@@ -342,6 +523,7 @@ export class OllamaClient {
   // Asks Ollama to let go of the model now, freeing its memory. Used when
   // another model is chosen. Gives up after a second and a half.
   async unload(): Promise<void> {
+    this.dropCheck()
     try {
       await fetch(`${OLLAMA_URL}/api/chat`, {
         method: "POST",
@@ -373,6 +555,7 @@ export class OllamaClient {
       throw new Error("Still answering the last question.")
     }
     this.dropSettle()
+    this.dropCheck()
 
     // At most one screenshot is ever sent as a picture, which keeps memory
     // use flat on a small machine. The newest one stays in view for
@@ -380,15 +563,26 @@ export class OllamaClient {
     // picture takes its place or the conversation is cut back.
     if (image) for (const message of this.history) delete message.images
 
-    const before = [extras.context, extras.passages].filter(Boolean).join("\n\n")
+    // The figure a check showed under the last answer goes with a question
+    // that picks that answer up (see picksUpEarlier). Written into the
+    // answer instead, it made the model read the whole answer again, and the
+    // question waited 3 s (3 Dec 2026).
+    const printed = picksUpEarlier(text) ? this.history[this.history.length - 1]?.checked : undefined
+    const check = printed === undefined ? undefined : CHECK_FOLLOW.replace("{answer}", () => printed)
+    const before = [check, extras.context, extras.passages].filter(Boolean).join("\n\n")
     const turn: StoredMessage = { role: "user", content: before ? `${before}\n\nQuestion: ${text}` : text }
     if (before || image) turn.plain = text
+    if (extras.context || image) turn.screen = true
     if (image) turn.images = [image]
+    // Noted before the conversation is cut back, which may take every earlier turn.
+    turn.followsOn = this.history.length > 0
+    turn.afterScreen = this.history.some((m) => m.screen)
     const system = this.system()
     this.trim(system.length + turn.content.length + (image ? IMAGE_CHARS : 0))
     this.history.push(turn)
 
     this.controller = new AbortController()
+    this.askedAt = Date.now()
     try {
       // Very little chance in the choice of words: see ANSWER_TEMPERATURE.
       const reply = await this.stream(
@@ -436,7 +630,7 @@ export class OllamaClient {
     if (this.history.length >= HISTORY_MAX_EXCHANGES * 2 || size(this.history) > room) {
       this.history = this.history
         .slice(-HISTORY_KEEP_EXCHANGES * 2)
-        .map((m): StoredMessage => ({ role: m.role, content: m.plain ?? m.content }))
+        .map((m): StoredMessage => ({ role: m.role, content: m.plain ?? m.content, ...(m.screen ? { screen: true } : {}) }))
       if (size(this.history) > room) this.history = []
     }
   }
@@ -451,6 +645,7 @@ export class OllamaClient {
   ): Promise<string> {
     if (this.controller) throw new Error("Still answering the last question.")
     this.dropSettle()
+    this.dropCheck()
     this.controller = new AbortController()
     try {
       return await this.stream(

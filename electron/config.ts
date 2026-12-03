@@ -49,6 +49,57 @@ export const CONTEXT_TOKENS = ROOMY ? 16384 : 8192
 // written after three minutes (2 Dec 2026).
 export const ANSWER_MAX_TOKENS = 2000
 
+// The code check. Once a sum or a puzzle has been answered, the model is
+// asked a second time, with nothing but the question, for a short program
+// that works the answer out; the program is run on this Mac under the
+// limits below (see Calculator.ts) and what it prints is shown under the
+// answer. Not offered to the chat as a tool: Ollama throws away a reply
+// whose request for a tool gemma4 has written badly (3 Dec 2026).
+// CHECK_TOKENS stops a program that is going nowhere, and a reply that
+// ends without a finished one is asked for once more (CHECK_AGAIN): on the
+// 270 tuning questions that added 3 or 4 right answers (3 Dec 2026).
+// CHECK_BUDGET_MS bounds the whole check, and ANSWER_AND_CHECK_MS the wait
+// from the question to the end of its check.
+export const CHECK_TEMPERATURE = 0.2
+export const CHECK_TOKENS = 1200
+export const CHECK_BUDGET_MS = 45000
+export const ANSWER_AND_CHECK_MS = 85000
+export const CHECK_AGAIN = "Your program was cut off before it was finished. Write it again, much shorter, with no comments at all."
+export const CALCULATOR_TIME_LIMIT_MS = 8000
+export const CALCULATOR_MEMORY_KB = 1_000_000
+export const CALCULATOR_OUTPUT_CHARS = 3000
+
+// The modules the model is told to use.
+export const CALCULATOR_MODULES = [
+  "bisect",
+  "cmath",
+  "collections",
+  "decimal",
+  "fractions",
+  "functools",
+  "heapq",
+  "itertools",
+  "math",
+  "random",
+  "statistics"
+]
+
+// Harmless ones it reaches for anyway: let through, not offered. Neither
+// list is a barrier; the sandbox is what keeps code in (see Calculator.ts).
+export const CALCULATOR_ALSO = ["calendar", "copy", "datetime", "operator", "re", "string", "sys", "time"]
+
+// The line a check adds under an answer, and what a follow-up question is
+// told about it.
+export const CHECK_NOTE = "\n\n**Checked by running code:** `{answer}`"
+export const CHECK_FOLLOW = "(A program run to check your last answer printed: {answer})"
+
+export const CHECK_PROMPT = `You work out the answer to a question by writing a Python program.
+- Reply with one \`\`\`python code block and nothing else: no explanation before or after it.
+- Use only these modules: ${CALCULATOR_MODULES.join(", ")}.
+- At most 30 lines, with no comments.
+- Set the problem up from the question exactly: use every figure, unit and condition in it. For a game or a chance question, compute the exact value (go through every case, or work backwards), not a simulation.
+- The last line printed must be "ANSWER: " followed by the answer in the form the question asks for, with its unit.`
+
 // The most text, in characters, that the pinned files and the voice files
 // may take between them (a token is about three and a half characters).
 // The figures leave room, after the rules and an answer, for a question
@@ -142,7 +193,7 @@ Questions about the user:
 - One exception to the last two rules: "Why do you want to work for us / at this company?" needs facts about that employer. If the notes say nothing about the employer named, say only "Your notes do not cover this employer" and add nothing. An answer prepared for a different employer or sector is not an answer to it, and is not the nearest thing either.
 
 Questions that are not about the user (how a market or a technology works, general knowledge, a coding problem, a calculation, a brainteaser):
-- Answer from your own knowledge, as the user could say it aloud. The rules about notes above do not apply: never reply that the notes do not cover such a question, and do not mention the notes.
+- Answer from your own knowledge, as the user could say it aloud. The rules about notes above do not apply: never reply that the notes do not cover such a question, and do not mention the notes. This includes a puzzle or case that sets out its own facts, such as a sequence, a table, a rule, or a made-up match or office: answer it from those facts.
 - For a calculation, or a brainteaser with numbers in it, never state a figure before the working. Write the working first, one small step to a line (for example "12.50 - 11.75 = 0.75", then "0.75 x 40,000 = 30,000"), check that the size of the result fits the size of the numbers that went in, and state the answer last, once.
 - For a coding question give working code and say what its time and space cost is. The 150-word limit does not apply to code.
 - For anything else, give the answer in a sentence or two, then the reasoning in two to four short sentences. Plain sentences: no headings, no bold and no bullet points. Use the field's own terms exactly: the futures price, for example, is not the expected price. Asked what something tells a trader or an engineer, end on the specific conclusion that person would draw, not on general advice.

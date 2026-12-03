@@ -12,11 +12,15 @@ const {
   clipLines,
   closingQuestion,
   lastQuestionIn,
+  leansOnEarlier,
   looksLikeQuestion,
+  opensAsFollowUp,
+  picksUpEarlier,
   questionInLines,
   questionSpan,
   seemsUnfinished,
-  sentences
+  sentences,
+  wantsCheck
 } = require(path.join(root, "dist-electron/questions.js"))
 
 const yes = (sentence) => assert.equal(looksLikeQuestion(sentence), true, `should be a question: ${sentence}`)
@@ -223,6 +227,148 @@ test("which questions are about the person, though they do not say you", () => {
   assert.equal(asksAboutPerson("Describe how a heat pump works."), false)
   assert.equal(asksAboutPerson("Give the time complexity of quicksort."), false)
   assert.equal(asksAboutPerson("What is contango?"), false)
+  assert.equal(asksAboutPerson("What is the chance of two heads in three tosses? Give an exact answer."), false)
+  assert.equal(asksAboutPerson("Find x to the nearest tenth. Give 3 significant figures."), false)
+  assert.equal(asksAboutPerson("Give the exact value."), false)
+  assert.equal(asksAboutPerson("Give an example of a time you led."), true)
+  assert.equal(asksAboutPerson("Give the teamwork answer."), true)
+  assert.equal(asksAboutPerson("Give the exact expected value."), false)
+})
+
+test("which questions get the code check", () => {
+  for (const sum of [
+    "What is 17% of 340?",
+    "A fair die is rolled twice. What is the probability that the two scores add to nine? Give an exact answer.",
+    "Find the derivative of x^2 sin x at x = 2.",
+    "You have 3 red and 5 blue balls and draw two without putting any back. How likely is a pair?",
+    "What is the square root of 50? Give three significant figures.",
+    "What is 100 divided by 7? Give two decimal places.",
+    "What is 22 divided by 7? Give to 2 decimal places.",
+    "What is 14 over 49? Give a simplified fraction.",
+    "What is the mean of 3 and 8? Give your final numeric answer.",
+    "You roll two fair dice. What is the probability that the total is seven?",
+    "You put 1,000 pounds in at 5 percent a year. What do you have after two years?",
+    "You worked 8 hours at 12 pounds an hour. What is the pay?"
+  ]) {
+    assert.equal(wantsCheck(sum), true, `should be checked: ${sum}`)
+  }
+  for (const other of [
+    "Tell me about yourself.",
+    "How long did you work there, and what was your role?",
+    "Describe a time when you had two deadlines.",
+    "Given a list of 24 hourly prices, write a Python function that finds the best single trade.",
+    "What is backwardation, in two sentences?",
+    "Why energy?",
+    "Can you describe a time when you managed two or three projects at once?",
+    "How many internships have you done in the past 2 years?",
+    "In one or two sentences, why this firm?",
+    "Where do you want to be in five or ten years?",
+    "Can you tell me what happened between 2020 and 2022?",
+    "What is the single biggest determinant of electricity prices?",
+    "What is the difference between a 2-year and a 10-year Treasury yield?",
+    "What was your GPA in years 1 and 2?",
+    "What was my average grade across my 3 years?",
+    "Summarise the 2 internships and 3 projects on the CV.",
+    "How much did the system you built save over 2 years, or 3?",
+    "How many sites have you worked on, 2 or 3?",
+    "Give me two strengths and one weakness.",
+    "On a scale of 1 to 5, how would you rate your typing?",
+    "Would you rather work in a team of five or in a team of two?"
+  ]) {
+    assert.equal(wantsCheck(other), false, `should not be checked: ${other}`)
+  }
+  for (const puzzle of [
+    "What is the probability that two random points on a stick leave pieces that make a triangle?",
+    "What is the integral of x e^x?"
+  ]) {
+    assert.equal(wantsCheck(puzzle), true, `should be checked: ${puzzle}`)
+  }
+})
+
+test("which questions lean on the one before", () => {
+  assert.equal(leansOnEarlier("And with three dice?"), true)
+  assert.equal(leansOnEarlier("What is half of that?"), true)
+  assert.equal(leansOnEarlier("What if the price is 40 instead of 30, with 500 lots?"), true)
+  assert.equal(leansOnEarlier("A tank holds 400 litres and fills at 5 litres a minute. How long until it is full?"), false)
+  for (const followUp of [
+    "Okay, and with four dice?",
+    "Good. So how much would you have after three years?",
+    "Great. And now with four coins?",
+    "With a third die, what is the probability?",
+    "Add 20 to your answer and divide by 4.",
+    "What's 10% of the result?",
+    "What is 3 times that, plus 1 more?",
+    "Now take 15% off that and add 20.",
+    "Do the same with 4 people and 6 hats.",
+    "If it rises by another 5% and then falls 10%, where is it?",
+    "What is the probability for part b?",
+    "Great answer. And with 5 red and 3 blue?",
+    "Thanks for that. Now with 4 dice and 2 sixes?",
+    "Good answer, and with 8 red and 2 blue?",
+    "And what is 10% of 500 on top?",
+    "Make it 5 red and 3 blue.",
+    "For 12 and 15?",
+    "Try 5 and 7.",
+    "Suppose the rate is 6% and the term is 10 years, what does it come to?",
+    "If there were 7 red and 2 green, how likely is a pair?"
+  ]) {
+    assert.equal(leansOnEarlier(followUp), true, `should lean: ${followUp}`)
+  }
+  for (const whole of [
+    "The planes x + y + z = 5 and x - y + 2z = 3 meet in a line. How far is the origin from that line?",
+    "But first, what is 45 times 12?",
+    "A share closed at 105 after rising 5% on the previous day. Where did it start?",
+    "What is the probability that a family with 3 children has 2 girls?",
+    "Pens cost 2 pounds. And pads cost 5 pounds. How much are 3 of each?"
+  ]) {
+    assert.equal(leansOnEarlier(whole), false, `should not lean: ${whole}`)
+  }
+})
+
+test("which questions say by their words that they carry on", () => {
+  for (const followUp of ["And with three dice?", "What is half of that?", "That's right. And with 4 dice?"]) {
+    assert.equal(opensAsFollowUp(followUp), true, `should carry on: ${followUp}`)
+  }
+  for (const first of ["But first, what is 45 times 12?", "A coin is tossed 3 times. How likely is it to show 2 heads?"]) {
+    assert.equal(opensAsFollowUp(first), false, `should stand alone: ${first}`)
+  }
+  // A long run of spaces after a figure must not stall the rules.
+  const started = Date.now()
+  assert.equal(opensAsFollowUp(`And what is 1${" ".repeat(19900)}x`), true)
+  assert.ok(Date.now() - started < 100)
+})
+
+test("which questions pick up the one before", () => {
+  for (const followUp of [
+    "Talk me through how you got that figure.",
+    "Are you sure?",
+    "And with three dice?",
+    "What is half of that?",
+    "Why?",
+    "Is this right?",
+    "Show the working.",
+    "Can you check the maths?",
+    "Could you double check?",
+    "Walk me through the calculation.",
+    "Round to the nearest whole number.",
+    "Why is the answer so low?"
+  ]) {
+    assert.equal(picksUpEarlier(followUp), true, `should pick up: ${followUp}`)
+  }
+  for (const fresh of [
+    "Tell me about yourself.",
+    "What salary were you on in your last role?",
+    "Why energy?",
+    "Now, tell me about yourself.",
+    "OK, now why energy?",
+    "And why do you want this role?",
+    "Then tell me about a time you failed.",
+    "What is the result of tossing two coins?",
+    "What is the probability that a die shows a six?",
+    "A tank holds 400 litres and fills at 5 litres a minute. How long until it is full?"
+  ]) {
+    assert.equal(picksUpEarlier(fresh), false, `should not pick up: ${fresh}`)
+  }
 })
 
 test("a remark after the question travels with it", () => {
