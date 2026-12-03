@@ -44,9 +44,9 @@ export const CONTEXT_TOKENS = ROOMY ? 16384 : 8192
 
 // An answer in the chat is stopped at this many tokens, about forty seconds
 // of writing on an M4 Pro. In three runs of 385 quantitative questions, one
-// of the 969 right answers was longer. What it stops is an answer that has
-// gone round in circles: without it, one question in 60 was still being
-// answered after three minutes (2 Dec 2026).
+// of the 966 right answers was longer. What it stops is an answer that has
+// gone round in circles: without it, one answer in 60 was still being
+// written after three minutes (2 Dec 2026).
 export const ANSWER_MAX_TOKENS = 2000
 
 // The most text, in characters, that the pinned files and the voice files
