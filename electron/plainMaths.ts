@@ -84,15 +84,32 @@ function scriptArgument(source: string, at: number): [string, number, boolean] {
 const simple = (x: string) =>
   /^-?(?:\d+(?:\.\d+)?|[A-Za-zα-ωΑ-Ω∞])[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ₀-₉]*$/.test(x) || /^\([^()]*\)$/.test(x)
 
-function raised(x: string, afterOperator: boolean): string {
+function raised(x: string): string {
   if (x === "∘") return "°"
-  if (!afterOperator && /^(?:-?\d+|n)$/.test(x)) return [...x].map((c) => RAISED[c]).join("")
+  if (/^(?:-?\d+|n)$/.test(x)) return [...x].map((c) => RAISED[c]).join("")
   return simple(x) ? `^${x}` : `^(${x})`
 }
 
-function lowered(x: string, afterOperator: boolean): string {
-  if (!afterOperator && /^\d+$/.test(x)) return [...x].map((c) => LOWERED[c]).join("")
+function lowered(x: string): string {
+  if (/^\d+$/.test(x)) return [...x].map((c) => LOWERED[c]).join("")
   return simple(x) || /^[A-Za-z0-9]+$/.test(x) ? `_${x}` : `_(${x})`
+}
+
+// The limits of a sum, an integral or a limit, in either order, shown as
+// "Σ[n=1 to 12]": with "_" the window would read pairs of them as italics.
+function limits(source: string, at: number): [string, number] {
+  const found: { _?: string; "^"?: string } = {}
+  let i = at
+  for (;;) {
+    const mark = source[i]
+    if ((mark !== "_" && mark !== "^") || found[mark] !== undefined) break
+    const [inner, next] = scriptArgument(source, i + 1)
+    found[mark] = maths(inner).trim()
+    i = next
+  }
+  const { _: low, "^": high } = found
+  if (low === undefined) return [raised(high ?? ""), i]
+  return [high === undefined ? `[${low}]` : `[${low} to ${high}]`, i]
 }
 
 function fraction(top: string, bottom: string, after: string): string {
@@ -183,7 +200,7 @@ function command(source: string, at: number): [string, number, boolean] {
 // The inside of a formula, as plain text.
 function maths(source: string): string {
   let out = ""
-  let afterOperator = false // after Σ, ∫ or the like, whose limits stay as "_" and "^"
+  let afterOperator = false // after Σ, ∫ or the like, which take limits
   let i = 0
   while (i < source.length) {
     const c = source[i]
@@ -192,10 +209,15 @@ function maths(source: string): string {
       out += text
       afterOperator = operator
       i = next
+    } else if ((c === "^" || c === "_") && afterOperator) {
+      const [text, next] = limits(source, i)
+      out += text
+      afterOperator = false
+      i = next
     } else if (c === "^" || c === "_") {
       const [inner, next] = scriptArgument(source, i + 1)
       const x = maths(inner).trim()
-      out += c === "^" ? raised(x, afterOperator) : lowered(x, afterOperator)
+      out += c === "^" ? raised(x) : lowered(x)
       i = next
     } else if (c === "{") {
       const [inner, next] = group(source, i)
@@ -229,7 +251,7 @@ function loose(text: string): string {
       ;[shown, next] = command(text, at)
     } else {
       const [inner, after, whole] = group(text, at + 1)
-      shown = !whole ? text.slice(at, after) : text[at] === "^" ? raised(maths(inner).trim(), false) : lowered(maths(inner).trim(), false)
+      shown = !whole ? text.slice(at, after) : text[at] === "^" ? raised(maths(inner).trim()) : lowered(maths(inner).trim())
       next = after
     }
     out += text.slice(done, at) + shown
@@ -244,13 +266,41 @@ const MARKED = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g
 // "$...$", by the usual rule: nothing but a formula starts straight after a
 // dollar sign, ends straight before one and is not followed by a figure.
 const DOLLARS = /\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g
-const looksLikeMaths = (inner: string) => /[\\^_={}<>]/.test(inner) || /^\S{1,24}$/.test(inner)
+
+function looksLikeMaths(inner: string): boolean {
+  if (/[\\^_={}<>]/.test(inner) || /^\S{1,24}$/.test(inner)) return true
+  // A sum, a point or a range, such as "100 - (70 / 2)" or "(6, 0)": no word
+  // longer than a variable's or a function's name, so not a sentence.
+  if (!/[-+−*/×÷()[\]|,]/.test(inner)) return false
+  return (inner.match(/[A-Za-z]+/g) ?? []).every((word) => word.length <= 2 || NAMES.has(word))
+}
+
+// Limits the model typed itself, "∫_(-π/3)^(π/3)" or "]_0^1".
+const BOUND = String.raw`(\((?:[^()\n]|\([^()\n]*\))*\)|\{[^{}\n]*\}|-?[A-Za-z0-9α-ωΑ-Ω∞]+(?:\.\d+)?)`
+const TYPED_LIMITS = new RegExp(String.raw`([∫∮Σ∏\]])_${BOUND}(?:\^${BOUND})?`, "g")
+
+function typedLimits(text: string): string {
+  const bare = (x: string) => (/^[({]/.test(x) ? x.slice(1, -1) : x)
+  return text.replace(TYPED_LIMITS, (whole, sign: string, low: string, high?: string) => {
+    if (sign === "]") return high === undefined ? whole : `] from ${bare(low)} to ${bare(high)}`
+    return `${sign}[${bare(low)}${high === undefined ? "" : ` to ${bare(high)}`}]`
+  })
+}
+
+// "2*pi*r" is a multiplication, which the window would read as italics. An
+// asterisk after a letter and before a bracket, as in "V*(s)", is left.
+const TIMES = /(?<=[\p{L}\p{N})\]])\*(?=[\p{L}\p{N}√])|(?<=[\p{N})\]])\*(?=[([−-])/gu
+const SPACED_TIMES = /(?<=[\p{N})\]]) \* (?=[\p{N}([√−-])/gu
 
 function prose(text: string): string {
   const unmarked = text
     .replace(MARKED, (_whole, a?: string, b?: string, c?: string) => maths(a ?? b ?? c ?? "").trim())
     .replace(DOLLARS, (whole, inner: string) => (looksLikeMaths(inner) ? maths(inner).trim() : whole))
-  return loose(unmarked).replaceAll(OPEN, "{").replaceAll(CLOSE, "}")
+  return typedLimits(loose(unmarked))
+    .replace(TIMES, "×")
+    .replace(SPACED_TIMES, " × ")
+    .replaceAll(OPEN, "{")
+    .replaceAll(CLOSE, "}")
 }
 
 export function plainMaths(text: string): string {
