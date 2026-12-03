@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 
 import {
+  ANSWER_MAX_TOKENS,
   CONTEXT_TOKENS,
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
@@ -395,10 +396,11 @@ export class OllamaClient {
         ANSWER_TEMPERATURE,
         this.controller.signal,
         onChunk,
-        // The model ran out of room part-way through. Say so under the
+        // The model reached its limit part-way through. Say so under the
         // answer in the chat; the note is not kept as part of the answer,
         // and is not added in practice mode, where Reset would not help.
-        () => onChunk("\n\n*(Cut short: the model ran out of room. Reset the chat and ask again.)*")
+        () => onChunk("\n\n*(Cut short: the answer ran too long. Ask again, or press Reset first if this keeps happening.)*"),
+        ANSWER_MAX_TOKENS
       )
       this.history.push({ role: "assistant", content: reply })
       this.controller = null
@@ -463,14 +465,15 @@ export class OllamaClient {
   }
 
   // Sends the messages and returns the reply, calling onChunk with each
-  // piece as it arrives, and onCutShort if the model ran out of room
-  // before it had finished.
+  // piece as it arrives, and onCutShort if the model ran out of room, or
+  // reached `maxTokens`, before it had finished.
   private async stream(
     messages: WireMessage[],
     temperature: number,
     signal: AbortSignal,
     onChunk: (piece: string) => void,
-    onCutShort: () => void = () => {}
+    onCutShort: () => void = () => {},
+    maxTokens?: number
   ): Promise<string> {
     const extra = await this.extraOptions()
     let response: Response
@@ -484,7 +487,7 @@ export class OllamaClient {
           ...extra,
           stream: true,
           keep_alive: KEEP_ALIVE,
-          options: { num_ctx: CONTEXT_TOKENS, temperature },
+          options: { num_ctx: CONTEXT_TOKENS, temperature, ...(maxTokens ? { num_predict: maxTokens } : {}) },
           messages
         })
       })

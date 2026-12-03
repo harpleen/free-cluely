@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
+import { plainMaths } from "../electron/plainMaths"
 import type { ChatMessage, ListenState, ModelState, NotesState, Shortcuts, Source } from "./api"
 import Practice from "./Practice"
 
@@ -465,7 +466,7 @@ export default function App() {
                               needs neither, a picture is a request to a server,
                               and a link's address gets looked up before any click. */}
                           <Markdown disallowedElements={["img", "a"]} unwrapDisallowed>
-                            {m.text}
+                            {plainMaths(m.text)}
                           </Markdown>
                         </div>
                       ) : m.pending ? (

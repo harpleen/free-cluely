@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import Markdown from "react-markdown"
+import { plainMaths } from "../electron/plainMaths"
 import type { PracticeState } from "./api"
 
 // Practice mode: a mock interview, one question at a time, each answer
@@ -128,7 +129,7 @@ export default function Practice() {
             {turn.critique ? (
               <div className="md practice-critique">
                 <Markdown disallowedElements={["img", "a"]} unwrapDisallowed>
-                  {turn.critique.replace(/\n+(?=\*\*)/g, "\n\n")}
+                  {plainMaths(turn.critique).replace(/\n+(?=\*\*)/g, "\n\n")}
                 </Markdown>
               </div>
             ) : (

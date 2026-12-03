@@ -1,0 +1,71 @@
+// Tests for electron/plainMaths.ts. Run with: npm test
+import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const require = createRequire(import.meta.url)
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const { plainMaths } = require(path.join(root, "dist-electron/plainMaths.js"))
+
+const shows = (written, shown) => assert.equal(plainMaths(written), shown)
+const asWritten = (text) => shows(text, text)
+
+test("formulas the model writes between dollar signs", () => {
+  shows("$E[\\max(X, Y)]$", "E[max(X, Y)]")
+  shows("$E_2 = 1 + \\frac{1}{2}E_1 + \\frac{1}{2}E_3$", "E₂ = 1 + (1/2)E₁ + (1/2)E₃")
+  shows("$V = \\frac{1}{12} \\sum_{n=1}^{12} \\max(V - 1, n)$", "V = (1/12) Σ_(n=1)^12 max(V - 1, n)")
+  shows("$x \\in \\{1, \\dots, 10\\}$", "x ∈ {1, …, 10}")
+  shows("$k = \\ln(1-p)/\\ln(1/p)$", "k = ln(1-p)/ln(1/p)")
+  shows("$\\sqrt{2}$ and $\\sqrt{x^2+1}$", "√2 and √(x²+1)")
+  shows("$\\frac{\\pi}{2}(e^4 - 1)$", "(π/2)(e⁴ - 1)")
+  shows("$\\frac{x+1}{2\\pi}$", "(x+1)/(2π)")
+  shows("$\\binom{5}{2} = 10$", "C(5, 2) = 10")
+  shows("$25^\\circ$", "25°")
+  shows("$\\sin\\theta \\le 1$", "sin θ ≤ 1")
+  shows("$10^{-3}$ and $10^-3$", "10⁻³ and 10⁻³")
+  shows("$\\int_0^{\\pi/2} \\cos x \\, dx$", "∫_0^(π/2) cos x   dx")
+  shows("**Answer: $\\frac{1}{3}$**", "**Answer: 1/3**")
+  shows("$x$ is $3/6 = 1/2$.", "x is 3/6 = 1/2.")
+})
+
+test("formulas set apart, and tables of numbers", () => {
+  shows("$$\n\\text{Profit} = 12 \\times 4\n$$", "Profit = 12 × 4")
+  shows("\\[ a \\cdot b \\]", "a · b")
+  shows("\\(n!\\)", "n!")
+  shows("$M = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$", "M = [1, 2; 3, 4]")
+})
+
+test("LaTeX written without dollar signs", () => {
+  shows("so 3 \\times 4 = 12", "so 3 × 4 = 12")
+  shows("area = \\frac{1}{2} b h", "area = (1/2) b h")
+  shows("x^{2} + y_{1}", "x² + y₁")
+})
+
+test("money is not a formula", () => {
+  asWritten("The cargo costs $40 million and sells for $55 million.")
+  asWritten("A spread of $2/MMBtu against $3/MMBtu.")
+  asWritten("Buy at $5, sell at $7: $2 a unit.")
+  asWritten("**Answer: $40**")
+  asWritten("It is between $40-$55.")
+  asWritten("Quoted in US$ and in £ ($1.27).")
+})
+
+test("code is left as written", () => {
+  asWritten("Use `x^{2}` or `$HOME/bin`.")
+  asWritten("```latex\n$\\frac{1}{2}$\n```")
+  asWritten("```\nstill being written \\frac{1}{2}")
+})
+
+test("an answer still being written does not turn into nonsense", () => {
+  asWritten("so $\\frac{1}{")
+  asWritten("x^{")
+  asWritten("\\sqrt{x")
+  asWritten("\\begin{pmatrix} 1")
+})
+
+test("ordinary writing is not touched", () => {
+  asWritten("Use snake_case and 2^10 here, then see C:\\temp\\files.")
+  asWritten("- **Answer: about 9,000**")
+})
