@@ -9,6 +9,7 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 - **Listen to a call.** Press Listen (Ctrl+Option+L). The app hears the sound the Mac is playing, which on a video call is the other person, turns it into text on the Mac, and answers each question as it is asked. See [Listening](#listening).
 - **Screenshot a question.** Press Ctrl+Option+S. macOS reads the text on the main display and the model answers from the text. For a chart or a diagram, Ctrl+Option+Shift+S shows the model the picture as well.
 - **Chat.** Type a question; the reply streams in. The last few exchanges are remembered (up to six, then cut back to two) so that a follow-up makes sense; Reset clears them.
+- **Check a sum.** Under a worked sum or puzzle the app can add the figure printed by a short program it has run. See [Checking sums](#checking-sums).
 - **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
 - **Practise an interview.** The Practice button runs a mock interview for a role you describe and critiques each answer against your notes. See [Practice mode](#practice-mode).
 - **Choose the model.** The Models button lists whatever is installed in Ollama.
@@ -116,6 +117,15 @@ A model's sums deserve a second look before they are read out. With no randomnes
 The default is `gemma4:12b` on a Mac with 24 GB or more and `bonsai-2:9b` on a smaller one; pick another under Models at any time. Twenty-five questions is a small sample, so a low count is not "never". The line under each answer shows which notes to check.
 
 **Memory.** `gemma4:12b` takes 8 GB when it loads. Ollama 0.40 then keeps up to 8 GB of the model's saved places as a conversation goes on, a fixed limit in Ollama that no setting changes, so the total climbs to about 16 GB over the first dozen questions and stays there. On a 24 GB Mac that leaves room for a browser and a call. Quitting the app frees all of it at once.
+
+## Checking sums
+
+When a typed or heard question has figures to work with and the answer shows its working, the app asks the model, in a second request, for a short Python program that solves the question on its own. It runs the program and puts what it prints under the answer: **Checked by running code:** `1200`. The line can differ from the answer above it, and it can be wrong too, since the model wrote the program.
+
+- **When there is no line.** Questions it takes to be about you, requests for code, screenshot questions and many follow-ups are never checked. A question needs two or more figures, or one beside a word such as "root" or "per cent" (some chance and integral questions qualify without any). A program that fails, runs too long or cannot be started adds nothing.
+- **Waiting.** The check starts after the answer has finished and can take most of a minute. Asking the next question stops it.
+- **What the program may do.** macOS's sandbox (`sandbox-exec`) runs it with no network, no writing and no other programs, for at most 8 seconds and about 1 GB of memory. It can read only Python, what Homebrew has installed (not Python add-on packages) and the system's libraries. It is passed to Python directly and not saved to a file.
+- **Which Python.** Homebrew's, else the one in Apple's command line tools. The app finds it and tries it once, so quit and reopen the app after installing or upgrading Python.
 
 ## Practice mode
 
@@ -255,7 +265,7 @@ Drag the bar to move the window.
 npm test
 ```
 
-Builds the helper and runs 73 tests: the question rules, the logic that turns heard words into questions, how notes are split into passages, the part of the app that runs the helper, and hearing itself. The last of these speaks questions with macOS's `say`, plays them into the helper's recogniser at the speed of speech, and checks that each question comes out once, word for word, and how soon. It needs no call, no microphone and no permission.
+Builds the helper and runs 119 tests: the question rules, the logic that turns heard words into questions, how notes are split into passages, how maths is shown, the check of sums and its sandbox, the part of the app that runs the helper, and hearing itself. The last of these speaks questions with macOS's `say`, plays them into the helper's recogniser at the speed of speech, and checks that each question comes out once, word for word, and how soon. It needs no call, no microphone and no permission.
 
 Starting the capture of the Mac's sound can make macOS ask for its permission, so the test that the helper's capture starts, stays up and stops is separate and off by default. It skips the permission check, so it does not show that sound is heard. Run it at the Mac, and if macOS asks, answer it at once:
 
@@ -281,7 +291,9 @@ The helper prints what it is doing to standard error when `FC_HELPER_DEBUG=1` is
 | `electron/NotesIndex.ts` | Reads the chosen vault folders, builds the search index, finds passages for a question |
 | `electron/Listener.ts` | Starts and stops the native helper and reads what it prints |
 | `electron/Hearing.ts` | Turns the stream of heard words into questions to answer |
-| `electron/questions.ts` | The rules for what counts as a question |
+| `electron/questions.ts` | The rules for what counts as a question, and which are checked |
+| `electron/Calculator.ts` | Runs the model's checking program in macOS's sandbox |
+| `electron/plainMaths.ts` | Shows the model's maths markup as plain text |
 | `electron/ScreenshotHelper.ts`, `electron/Helper.ts` | Capture the screen and have macOS read its text |
 | `electron/Practice.ts` | Practice mode: writes the questions, critiques answers, saves the session |
 | `electron/WindowHelper.ts` | Creates and positions the window |

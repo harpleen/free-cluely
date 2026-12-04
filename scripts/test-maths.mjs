@@ -76,6 +76,52 @@ test("asterisks used to multiply, which would turn into italics", () => {
   asWritten("* first\n* second\n\n---\n\n5**2")
 })
 
+test("a bracket of a formula does not run into the next and make a link", () => {
+  shows("$\\int_0^1(1-x^2)\\,dx = 2/3$", "∫[0 to 1] (1-x²) dx = 2/3")
+  shows("$\\sum_{k=1}^{10}(2k-1) = 100$", "Σ[k=1 to 10] (2k-1) = 100")
+  shows("∫_0^1(1-x^2) dx", "∫[0 to 1] (1-x^2) dx")
+  shows("$\\lim_{x \\to 0}(1+x)$ and $\\max_{i}[a_i]$", "lim[x → 0] (1+x) and max[i] [a_i]")
+  shows("$\\begin{bmatrix} 1 & 2 \\end{bmatrix}(3)$", "[1, 2] (3)")
+  shows("$E[X](1-p)$ and $\\left[x\\right](y)$", "E[X] (1-p) and [x] (y)")
+  shows("$\\int_0^1$(x) over [a]$(b)$", "∫[0 to 1] (x) over [a] (b)")
+  shows("$[a]*b$", "[a]×b")
+})
+
+test("a line of a formula does not become a list, a quotation or a heading", () => {
+  shows("So:\n$- 3 \\times 4 = -12$", "So:\n− 3 × 4 = -12")
+  shows("Then:\n$> 0$ for all x", "Then:\n\\> 0 for all x")
+  shows("$$\nS = 1 \\\\ + 2\n$$", "S = 1 \n \\+ 2")
+  shows("$$\n\\begin{aligned} y &= 1 \\\\ &\\quad - 2 \\end{aligned}\n$$", "y = 1\n− 2")
+  shows("$\\#$ of ways: 6", "\\# of ways: 6")
+  shows("$1$. First", "1\\. First")
+  shows("The change is\n$-3$.", "The change is\n-3.")
+  shows("- a list item with $x_1 = 2$", "- a list item with x₁ = 2")
+  asWritten("- a list\n> a quotation\n# a heading\n1. one\n+ two")
+})
+
+test("drawn as the window draws it, nothing of a formula is lost", async () => {
+  const React = (await import("react")).default
+  const { default: Markdown } = await import("react-markdown")
+  const { renderToStaticMarkup } = (await import("react-dom/server")).default
+  const drawn = (written) =>
+    renderToStaticMarkup(
+      React.createElement(Markdown, { disallowedElements: ["img", "a"], unwrapDisallowed: true }, plainMaths(written))
+    )
+  for (const [written, kept] of [
+    ["$\\int_0^1(1-x^2)\\,dx = 2/3$", "(1-x²)"],
+    ["$\\sum_{k=1}^{10}(2k-1)$", "(2k-1)"],
+    ["∫_0^1(1-x^2) dx", "(1-x^2)"],
+    ["So:\n$- 3 \\times 4 = -12$", "− 3 × 4"],
+    ["Then:\n$> 0$", "&gt; 0"],
+    ["$$\nS = 1 \\\\ + 2\n$$", "+ 2"],
+    ["$\\#$ of ways", "# of ways"]
+  ]) {
+    const html = drawn(written)
+    assert.ok(html.includes(kept), `${written} drew ${html}`)
+    assert.doesNotMatch(html, /<(ul|ol|blockquote|h[1-6]|hr)\b/)
+  }
+})
+
 test("code is left as written", () => {
   asWritten("Use `x^{2}` or `$HOME/bin`.")
   asWritten("```latex\n$\\frac{1}{2}$\n```")

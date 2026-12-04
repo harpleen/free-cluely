@@ -49,9 +49,12 @@ const LOWERED: Record<string, string> = {
   "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉"
 }
 
-// Stand-ins for braces that are meant to be seen ("\{1, 2\}").
+// Stand-ins for braces that are meant to be seen ("\{1, 2\}"), for a "]"
+// that is part of a formula, and for the start of each line of one.
 const OPEN = "\u0001"
 const CLOSE = "\u0002"
+const BRACKET = "\u0003"
+const LINE = "\u0004"
 
 // What is between the "{" at `at` and its partner (or the one symbol there,
 // as in "\frac12"), where reading goes on, and whether it was all there.
@@ -109,7 +112,7 @@ function limits(source: string, at: number): [string, number] {
   }
   const { _: low, "^": high } = found
   if (low === undefined) return [raised(high ?? ""), i]
-  return [high === undefined ? `[${low}]` : `[${low} to ${high}]`, i]
+  return [(high === undefined ? `[${low}` : `[${low} to ${high}`) + BRACKET, i]
 }
 
 function fraction(top: string, bottom: string, after: string): string {
@@ -128,10 +131,10 @@ function environment(name: string, body: string): string {
     .filter((cells) => cells.some(Boolean))
   if (/matrix|array/.test(name)) {
     const table = rows.map((cells) => cells.join(", ")).join("; ")
-    return name === "vmatrix" ? `|${table}|` : `[${table}]`
+    return name === "vmatrix" ? `|${table}|` : `[${table}${BRACKET}`
   }
   if (name.startsWith("cases")) return `${OPEN} ${rows.map((cells) => cells.join(" ")).join("; ")} ${CLOSE}`
-  return rows.map((cells) => cells.join(" ").trim()).join("\n")
+  return rows.map((cells) => LINE + cells.join(" ").trim()).join("\n")
 }
 
 // The command at `at`: what to show for it, where reading goes on, and
@@ -187,7 +190,10 @@ function command(source: string, at: number): [string, number, boolean] {
     if (!(name in ACCENTS)) return [x, after, false]
     return [x.trim().length === 1 ? x.trim() + ACCENTS[name] : `${name}(${x.trim()})`, after, false]
   }
-  if (DROPPED.has(name)) return ["", source[end] === "." ? end + 1 : end, false]
+  if (DROPPED.has(name)) {
+    if (source[end] === "]") return [BRACKET, end + 1, false]
+    return ["", source[end] === "." ? end + 1 : end, false]
+  }
   if (SPACERS.has(name)) return [" ", end, false]
   if (name in SYMBOLS) return [SYMBOLS[name], end, "Σ∏∫∮".includes(SYMBOLS[name])]
   if (NAMES.has(name)) {
@@ -224,7 +230,7 @@ function maths(source: string): string {
       out += maths(inner)
       i = next
     } else {
-      if (c !== "}") out += c === "~" ? " " : c
+      if (c !== "}") out += c === "~" ? " " : c === "]" ? BRACKET : c
       if (c !== " " && c !== "}") afterOperator = false
       i++
     }
@@ -277,25 +283,28 @@ function looksLikeMaths(inner: string): boolean {
 
 // Limits the model typed itself, "∫_(-π/3)^(π/3)" or "]_0^1".
 const BOUND = String.raw`(\((?:[^()\n]|\([^()\n]*\))*\)|\{[^{}\n]*\}|-?[A-Za-z0-9α-ωΑ-Ω∞]+(?:\.\d+)?)`
-const TYPED_LIMITS = new RegExp(String.raw`([∫∮Σ∏\]])_${BOUND}(?:\^${BOUND})?`, "g")
+const TYPED_LIMITS = new RegExp(String.raw`([∫∮Σ∏\]\u0003])_${BOUND}(?:\^${BOUND})?`, "g")
 
 function typedLimits(text: string): string {
   const bare = (x: string) => (/^[({]/.test(x) ? x.slice(1, -1) : x)
   return text.replace(TYPED_LIMITS, (whole, sign: string, low: string, high?: string) => {
-    if (sign === "]") return high === undefined ? whole : `] from ${bare(low)} to ${bare(high)}`
-    return `${sign}[${bare(low)}${high === undefined ? "" : ` to ${bare(high)}`}]`
+    if (sign === "]" || sign === BRACKET) return high === undefined ? whole : `${sign} from ${bare(low)} to ${bare(high)}`
+    return `${sign}[${bare(low)}${high === undefined ? "" : ` to ${bare(high)}`}${BRACKET}`
   })
 }
 
 // "2*pi*r" is a multiplication, which the window would read as italics. An
 // asterisk after a letter and before a bracket, as in "V*(s)", is left.
-const TIMES = /(?<=[\p{L}\p{N})\]])\*(?=[\p{L}\p{N}√])|(?<=[\p{N})\]])\*(?=[([−-])/gu
-const SPACED_TIMES = /(?<=[\p{N})\]]) \* (?=[\p{N}([√−-])/gu
+const TIMES = /(?<=[\p{L}\p{N})\]\u0003])\*(?=[\p{L}\p{N}√])|(?<=[\p{N})\]\u0003])\*(?=[([−-])/gu
+const SPACED_TIMES = /(?<=[\p{N})\]\u0003]) \* (?=[\p{N}([√−-])/gu
+
+// The inside of a formula that was marked as one.
+const formula = (inner: string) => LINE + maths(inner).trim().replaceAll("\n", "\n" + LINE)
 
 function prose(text: string): string {
   const unmarked = text
-    .replace(MARKED, (_whole, a?: string, b?: string, c?: string) => maths(a ?? b ?? c ?? "").trim())
-    .replace(DOLLARS, (whole, inner: string) => (looksLikeMaths(inner) ? maths(inner).trim() : whole))
+    .replace(MARKED, (_whole, a?: string, b?: string, c?: string) => formula(a ?? b ?? c ?? ""))
+    .replace(DOLLARS, (whole, inner: string) => (looksLikeMaths(inner) ? formula(inner) : whole))
   return typedLimits(loose(unmarked))
     .replace(TIMES, "×")
     .replace(SPACED_TIMES, " × ")
@@ -303,10 +312,36 @@ function prose(text: string): string {
     .replaceAll(CLOSE, "}")
 }
 
+// A line of a formula must not be read as a list, a quotation, a heading or
+// a rule once its dollar signs have gone: "- 3" would lose its minus sign
+// to a bullet, and "> 0" its sign to a quotation.
+function lineOfFormula(indent: string, line: string): string {
+  if (/^-(?=\s|$)/.test(line)) return indent + "−" + line.slice(1)
+  if (indent.length > 3) return indent + line // a backslash would show in code
+  if (/^(?:[+*](?=\s|$)|>|#{1,6}(?=\s|$)|[-=]{2,}\s*$|=\s*$)/.test(line)) return indent + "\\" + line
+  return indent + line.replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2")
+}
+
+// Takes the stand-ins out again. A "]" of a formula must not run into a "("
+// or "[": the window would read "∫[0 to 1](1-x²)" as a link and show the
+// limits alone.
+function settle(text: string): string {
+  return text
+    .replace(/\u0003(?=\u0004*[([])/g, "] ")
+    .replace(/\](?=\u0004+[([])/g, "] ")
+    .replaceAll(BRACKET, "]")
+    .replace(/^((?:[ \t]*\u0004)+[ \t]*)(.*)$/gm, (_whole, indent: string, line: string) =>
+      lineOfFormula(indent.replaceAll(LINE, ""), line.replaceAll(LINE, ""))
+    )
+    .replaceAll(LINE, "")
+}
+
 export function plainMaths(text: string): string {
   // Code is shown as written: only what lies between it is rewritten.
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
-    .map((piece, index) => (index % 2 === 1 ? piece : prose(piece)))
-    .join("")
+  return settle(
+    text
+      .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+      .map((piece, index) => (index % 2 === 1 ? piece : prose(piece)))
+      .join("")
+  )
 }
