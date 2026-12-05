@@ -74,8 +74,10 @@ export default function App() {
           })
         )
       ),
+      // An answer that fails part-way keeps what it had written, with the
+      // reason under it; one that wrote nothing becomes the reason.
       window.api.onError(({ id, error }) =>
-        update(id, (m) => ({ ...m, pending: false, failed: true, text: error }))
+        update(id, (m) => (m.text ? { ...m, pending: false, error } : { ...m, pending: false, failed: true, text: error }))
       ),
       window.api.onNotice((text) =>
         setMessages((all) => [...all, { id: crypto.randomUUID(), role: "notice", text }])
@@ -480,6 +482,7 @@ export default function App() {
                     ) : (
                       m.text
                     )}
+                    {m.error && <div className="mt-1.5 text-[11px] text-red-900 bg-red-100/90 rounded px-2 py-1">{m.error}</div>}
                     {m.stopped && (
                       <div className="mt-1 text-[10px] text-gray-500">Stopped: a newer question came in.</div>
                     )}

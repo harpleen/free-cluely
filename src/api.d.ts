@@ -13,6 +13,7 @@ export interface ChatMessage {
   preview?: string
   pending?: boolean
   failed?: boolean
+  error?: string // why an answer failed part-way; what it had written stays
   stopped?: boolean // an answer cut short because a newer question came in
   sources?: Source[]
   heard?: boolean // a question heard on the call, not typed
