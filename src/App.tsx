@@ -47,6 +47,13 @@ export default function App() {
   // An answer to something heard on the call does not hold up the user's
   // own question: typing one stops it and takes its place.
   const typingBlocked = messages.some((m) => m.pending && !m.forHeard)
+  // The chosen model is one of Gemini's when the one on this Mac differs. It
+  // is in use only while a key is saved (its models are listed only then);
+  // without one, the model on this Mac answers.
+  const geminiChosen = models !== undefined && models.current !== models.local
+  const usingGemini = geminiChosen && models.gemini.some((m) => m.name === models.current)
+  const modelName = (name: string) => models?.gemini.find((m) => m.name === name)?.label ?? name
+  const listed = models ? [...models.installed, ...models.gemini.map((m) => m.name)] : []
 
   const refreshModels = () => window.api.getModels().then(setModels)
   const refreshNotes = () => window.api.getNotes().then(setNotes)
@@ -243,27 +250,56 @@ export default function App() {
             </div>
           ) : models.installed.length === 0 ? (
             <div>
-              Ollama is running but has no models. Run <code>ollama pull {models.current}</code> in
+              Ollama is running but has no models. Run <code>ollama pull {models.local}</code> in
               a terminal.
             </div>
-          ) : (
+          ) : null}
+          {listed.length > 0 && (
             <>
-              <div className="font-semibold">Model (local, through Ollama)</div>
+              <div className="font-semibold">Model</div>
               <select
                 className="w-full px-2 py-1.5 bg-white/60 border border-white/60 rounded"
-                value={models.installed.includes(models.current) ? models.current : ""}
+                value={listed.includes(models.current) ? models.current : ""}
                 disabled={busy}
                 onChange={(e) => chooseModel(e.target.value)}
               >
-                {!models.installed.includes(models.current) && (
-                  <option value="">{models.current} (not installed)</option>
-                )}
-                {models.installed.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+                {!listed.includes(models.current) && (
+                  <option value="">
+                    {models.current} (
+                    {geminiChosen ? "no key saved" : models.running ? "not installed" : "Ollama is not running"})
                   </option>
-                ))}
+                )}
+                {models.installed.length > 0 && (
+                  <optgroup label="On this Mac">
+                    {models.installed.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {models.gemini.length > 0 && (
+                  <optgroup label="Gemini: paid, over the internet">
+                    {models.gemini.map(({ name, label }) => (
+                      <option key={name} value={name}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {usingGemini && (
+                <div className="text-amber-900">
+                  Google charges for each question. With it go your pinned and voice notes, passages found in your
+                  other notes, the recent chat, and any text or picture taken from the screen; in practice mode, the
+                  role and the answers you type.{" "}
+                  {!models.running
+                    ? "While Ollama is not running, sums are not checked, your other notes are not searched, and nothing on this Mac can answer when Gemini cannot."
+                    : models.installed.includes(models.local)
+                      ? `${models.local} on this Mac still writes the sum check, and answers when Gemini cannot.`
+                      : `${models.local} is not installed, so sums are not checked and nothing on this Mac can answer when Gemini cannot: run \`ollama pull ${models.local}\` in a terminal.`}
+                </div>
+              )}
               <div className="text-gray-600">Changing the model starts a new chat.</div>
             </>
           )}
@@ -440,7 +476,15 @@ export default function App() {
               </span>
               <br />
               <span className="text-gray-600">
-                Model: {models?.current ?? "..."}
+                Model: {models ? modelName(models.current) : "..."}
+                {usingGemini ? " (paid, over the internet)" : ""}
+                {geminiChosen && !usingGemini
+                  ? models?.running && models.installed.includes(models.local)
+                    ? ` (no key saved, so ${models.local} on this Mac answers)`
+                    : models?.running
+                      ? ` (no key saved, and ${models.local} is not installed on this Mac)`
+                      : " (no key saved)"
+                  : ""}
                 {models && !models.running ? " (Ollama is not running)" : ""}
               </span>
             </div>

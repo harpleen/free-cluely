@@ -32,8 +32,10 @@ export interface ListenState {
 
 export interface ModelState {
   running: boolean
-  installed: string[]
+  installed: string[] // the models on this Mac
+  gemini: { name: string; label: string }[] // Gemini's, listed once a key is saved
   current: string
+  local: string // the one on this Mac: the current model, or Gemini's stand-in
 }
 
 export interface NotesState {
@@ -63,6 +65,8 @@ export interface PracticeTurn {
   answer: string // "" when skipped
   critique: string
   sources: string[]
+  standIn?: string // said when the model on this Mac wrote the critique for Gemini
+  model?: string // the model chosen when it was critiqued
 }
 
 export interface PracticeState {
@@ -73,6 +77,7 @@ export interface PracticeState {
   turns: PracticeTurn[]
   file: string | null
   error: string | null
+  standIn: string | null // the same, for the questions
 }
 
 export interface Shortcuts {

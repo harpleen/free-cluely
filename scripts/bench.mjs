@@ -10,7 +10,8 @@
 //
 // Flags:
 //   --questions <file>   JSON list of { "id": "...", "text": "..." }   (required)
-//   --models <a,b,c>     Ollama model names; default: the app's current model
+//   --models <a,b,c>     Ollama model names; default: the app's current model, or
+//                        its stand-in while a Gemini model is chosen
 //   --out <dir>          where the results go; default: .bench/results
 //   --voice <path|none>  vault-relative voice file to use instead of the saved one
 //   --pinned <a|b|none>  vault-relative pinned files instead of the saved ones, separated by |
@@ -59,6 +60,7 @@ const config = require(path.join(root, "dist-electron/config.js"))
 const { OllamaClient } = require(path.join(root, "dist-electron/OllamaClient.js"))
 const { NotesIndex } = require(path.join(root, "dist-electron/NotesIndex.js"))
 const { fixedNotes, gatherNotes } = require(path.join(root, "dist-electron/gather.js"))
+const { isGemini } = require(path.join(root, "dist-electron/Gemini.js"))
 
 const settingsFile = path.join(os.homedir(), "Library", "Application Support", "free-cluely", "settings.json")
 let saved = {}
@@ -73,7 +75,13 @@ const skip = saved.skip ?? []
 const files = { pinned: saved.pinned ?? [], voice: saved.voice ?? [] }
 if (flag("voice")) files.voice = flag("voice") === "none" ? [] : [flag("voice")]
 if (flag("pinned")) files.pinned = flag("pinned") === "none" ? [] : flag("pinned").split("|")
-const models = (flag("models") ?? saved.model ?? config.DEFAULT_MODEL).split(",").map((m) => m.trim()).filter(Boolean)
+const current = isGemini(saved.model ?? "") ? saved.localModel : saved.model
+const models = (flag("models") ?? current ?? config.DEFAULT_MODEL).split(",").map((m) => m.trim()).filter(Boolean)
+const paid = models.find(isGemini)
+if (paid) {
+  console.error(`${paid} is one of Gemini's models, which charge: this times only models on this Mac.`)
+  process.exit(1)
+}
 
 // ---------- helpers ----------
 

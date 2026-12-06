@@ -27,6 +27,10 @@ export default function Practice() {
     return window.api.onPractice(setState)
   }, [])
 
+  // A message kept from the last action belongs to that question: it goes
+  // once the session moves on (Skip, the next question, End, a new session).
+  useEffect(() => setProblem(""), [state?.index, state?.stage])
+
   if (!state) return null
 
   const start = async () => {
@@ -89,6 +93,7 @@ export default function Practice() {
           <div className="px-3 py-2 rounded-xl bg-white/90 border border-gray-200/50 font-medium select-text">
             {question}
           </div>
+          {state.standIn && <div className="text-[10px] text-amber-900">{state.standIn}</div>}
         </>
       )}
 
@@ -135,6 +140,7 @@ export default function Practice() {
             ) : (
               <span className="animate-pulse text-gray-500">Checking your answer against your notes...</span>
             )}
+            {turn.standIn && <div className="mt-1.5 text-[10px] text-amber-900">{turn.standIn}</div>}
             {turn.sources.length > 0 && (
               <div className="mt-1.5 pt-1 border-t border-gray-300/70 text-[10px] text-gray-500">
                 Checked against: {turn.sources.join(" · ")}
@@ -170,9 +176,15 @@ export default function Practice() {
           <div className="font-semibold">Session finished</div>
           {state.file ? (
             <div className="select-text">
-              {state.turns.filter((t) => t.answer).length} of {total} questions answered. Saved as
+              {state.turns.filter((t) => t.answer).length} of {total} questions answered.{" "}
+              {state.error ? "The last save failed; the last copy saved is" : "Saved as"}
               <br />
               <span className="text-gray-600 break-all">{state.file}</span>
+            </div>
+          ) : state.turns.some((t) => t.answer) ? (
+            <div>
+              {state.turns.filter((t) => t.answer).length} of {total} questions answered, but the session could not be
+              saved.
             </div>
           ) : (
             <div>No question was answered, so nothing was saved.</div>

@@ -5,6 +5,9 @@ import { DEFAULT_FOLDERS, DEFAULT_MODEL, DEFAULT_VAULT_DIR } from "./config"
 
 interface SettingsData {
   model: string
+  // While a Gemini model is chosen: the model on this Mac that answers when
+  // Gemini cannot, and writes the sum check.
+  localModel: string
   // The Obsidian vault the notes are read from: an absolute path.
   vault: string
   // Vault folders whose files are indexed, relative to the vault.
@@ -30,6 +33,7 @@ export class Settings {
   private readonly file = path.join(app.getPath("userData"), "settings.json")
   private data: SettingsData = {
     model: DEFAULT_MODEL,
+    localModel: DEFAULT_MODEL,
     vault: DEFAULT_VAULT_DIR,
     folders: [...DEFAULT_FOLDERS],
     skip: [],
@@ -42,6 +46,7 @@ export class Settings {
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8"))
       if (typeof saved.model === "string" && saved.model) this.data.model = saved.model
+      if (typeof saved.localModel === "string" && saved.localModel) this.data.localModel = saved.localModel
       if (typeof saved.vault === "string" && path.isAbsolute(saved.vault)) this.data.vault = saved.vault
       if (isStringList(saved.folders)) this.data.folders = saved.folders
       if (isStringList(saved.skip)) this.data.skip = saved.skip
@@ -58,6 +63,14 @@ export class Settings {
   }
   set model(name: string) {
     this.data.model = name
+    this.save()
+  }
+
+  get localModel(): string {
+    return this.data.localModel
+  }
+  set localModel(name: string) {
+    this.data.localModel = name
     this.save()
   }
 

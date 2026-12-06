@@ -10,9 +10,10 @@ import { helperPath } from "./Helper"
 //
 // Only the Mac's own sound output is captured, never a microphone, so the
 // user's own voice is not heard. Nothing is recorded: no audio or text is
-// written to disk or leaves the Mac. While listening, the last 120 words
-// heard are held in memory, and dropped when listening stops; a question
-// passed on stays in the chat until it is reset.
+// written to disk, and no audio leaves the Mac; the words of a question go
+// to the chosen model, which is Google's while Gemini is chosen. While
+// listening, the last 120 words heard are held in memory, and dropped when
+// listening stops; a question passed on stays in the chat until it is reset.
 
 export interface ListenState {
   on: boolean // hearing the Mac's sound now

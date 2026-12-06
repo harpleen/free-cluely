@@ -3,8 +3,9 @@ import path from "node:path"
 
 // Every fixed value the main process uses, in one place.
 
-// Ollama on this machine. Deliberately not configurable: the app must never
-// send a prompt, a screenshot or a note anywhere else.
+// Ollama on this machine. Deliberately not configurable: a prompt, a
+// screenshot or a note goes only here, or to GEMINI_URL while a Gemini model
+// is chosen.
 export const OLLAMA_URL = "http://127.0.0.1:11434"
 
 // Used until another installed model is picked in the Models panel. Both
@@ -205,6 +206,44 @@ Questions that are not about the user (how a market or a technology works, gener
 export const VOICE_INTRO = `How the user speaks. Word every answer about the user by the guide below. Where it and the rules above differ on length or order, follow the guide. The guide is about wording only:
 - It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this:" and what is missing, as the rules above set out. Do not fill the gap with a different story.
 - Do not take facts, or whole phrases, from the guide's examples.`
+
+// ---------- Gemini, Google's paid models (optional) ----------
+
+// Google's address. Fixed here, like Ollama's, so that no setting and no
+// environment variable can send the key or the notes anywhere else.
+export const GEMINI_URL = "https://generativelanguage.googleapis.com"
+
+// The name under which the user's own API key is kept in the Mac's Keychain
+// (saved there for the trial of 5 December 2026).
+export const GEMINI_KEY_SERVICE = "gemini-trial"
+
+export interface GeminiModel {
+  label: string
+  thinking: "minimal" | "low" | "medium" | "high"
+}
+
+// The Gemini models offered under Models once a key is saved. Flash-Lite
+// with its least thinking is the one set-up of eleven that put its first
+// words up within 2 s on the tuning questions (5 Dec 2026); it then had a
+// right answer finished within 2 s on 97 of the 115 kept-back maths
+// questions, and no answer marked wrong on the 25 questions answered from
+// the CV and story bank (6 Dec). Only the model chosen is ever asked.
+export const GEMINI_MODELS: Record<string, GeminiModel> = {
+  "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash-Lite", thinking: "minimal" }
+}
+
+// Room for an answer, any private thinking included. Its answers in the
+// trial were short; the local model's limit is ANSWER_MAX_TOKENS.
+export const GEMINI_ANSWER_TOKENS = 4000
+
+// How long Gemini may take to put up its first words before the Mac's own
+// model answers instead, and then the longest gap allowed between parts
+// before the answer is reported as stopped part-way (or, for a reply not
+// shown as it arrives, such as practice questions, given to the model on
+// this Mac instead). In the trial its first
+// words came within 1.6 s on 159 of 160 questions; the other took 20.6 s.
+export const GEMINI_FIRST_WORDS_MS = 4000
+export const GEMINI_IDLE_MS = 20000
 
 // ---------- practice mode ----------
 

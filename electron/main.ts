@@ -10,6 +10,7 @@ app.setPath("userData", path.join(app.getPath("appData"), "free-cluely"))
 import { PythonSandbox } from "./Calculator"
 import {
   DEV_URL,
+  GEMINI_MODELS,
   PINNED_MAX_CHARS,
   SCREEN_CONTEXT,
   SCREEN_PICTURE_NOTE,
@@ -20,6 +21,7 @@ import {
   VOICE_MAX_CHARS
 } from "./config"
 import { fixedNotes, gatherNotes, leftOut, pinnedSent, type Gathered } from "./gather"
+import { Gemini, isGemini } from "./Gemini"
 import { together } from "./Hearing"
 import { Listener } from "./Listener"
 import { isSkipped, NotesIndex, NotesUnreadable } from "./NotesIndex"
@@ -46,7 +48,9 @@ function projectDir(inProject: string, fallback: string): string {
 }
 
 const settings = new Settings()
-const ollama = new OllamaClient(settings.model, new PythonSandbox())
+const gemini = new Gemini()
+const ollama = new OllamaClient(settings.model, new PythonSandbox(), gemini, settings.localModel)
+ollama.onNotice = (text) => toPage("chat:notice", text)
 const screenshots = new ScreenshotHelper()
 const notes = new NotesIndex(projectDir(".index", "index"), settings.vault)
 const windows = new WindowHelper()
@@ -230,7 +234,8 @@ function fixed(): ReturnType<typeof fixedNotes> {
 }
 
 // Gets the model to read the fixed notes ahead of the next question: now,
-// or as soon as it has finished what it is doing.
+// or as soon as it has finished what it is doing. While Gemini is chosen,
+// that is the model on this Mac that stands in for it.
 function warmModel(): void {
   ollama.setFixed(fixed())
   tellLeftOut()
@@ -699,28 +704,36 @@ function registerIpc(): void {
 
   ipcMain.handle("chat:reset", () => resetChat())
 
+  // Gemini's models are offered only once the user has saved a key.
+  const geminiModels = async () =>
+    (await gemini.hasKey()) ? Object.entries(GEMINI_MODELS).map(([name, model]) => ({ name, label: model.label })) : []
+
   ipcMain.handle("models:state", async () => {
     const running = await ollama.isRunning()
     return {
       running,
       installed: running ? await ollama.listModels() : [],
-      current: ollama.getModel()
+      gemini: await geminiModels(),
+      current: ollama.getModel(),
+      local: ollama.getLocalModel()
     }
   })
 
   ipcMain.handle("models:set", async (_event, name: unknown) => {
-    const installed = await ollama.listModels()
+    const installed = [...(await ollama.listModels()), ...(await geminiModels()).map((model) => model.name)]
     if (typeof name !== "string" || !installed.includes(name)) {
-      return { ok: false, error: "That model is not installed in Ollama." }
+      const error = typeof name === "string" && isGemini(name) ? "No Gemini key is saved (the README says how)." : "That model is not installed in Ollama."
+      return { ok: false, error }
     }
     await stopEverything()
-    const previous = ollama.getModel()
     ollama.reset()
-    // The model being left is let go at once: two models in memory
-    // together is more than a 24 GB Mac has to spare.
-    if (previous !== name) void ollama.unload()
+    // The local model being left is let go at once: two models in memory
+    // together is more than a 24 GB Mac has to spare. Choosing Gemini keeps
+    // it, to answer when Gemini cannot, and to write the sum check.
+    if (!isGemini(name) && name !== ollama.getLocalModel()) void ollama.unload()
     ollama.setModel(name)
     settings.model = name
+    settings.localModel = ollama.getLocalModel()
     toPage("chat:reset")
     warmModel()
     return { ok: true }
@@ -851,9 +864,8 @@ function registerIpc(): void {
   ipcMain.handle("practice:state", () => practice.getState())
 
   ipcMain.handle("practice:start", async (_event, role: unknown) => {
-    if (typeof role !== "string" || role.trim().length < 3 || role.length > 4000) {
-      return "Describe the role in a few words first."
-    }
+    if (typeof role !== "string" || role.trim().length < 3) return "Describe the role in a few words first."
+    if (role.length > 4000) return "The role is too long: keep it under 4,000 characters; the key lines of the advert are enough."
     if (working !== null) return "Still answering the last question. Reset the chat to stop it."
     await run("practice", () => practice.start(role.trim()))
     return null
@@ -863,7 +875,10 @@ function registerIpc(): void {
     if (typeof text !== "string" || !text.trim() || text.length > 20000) return "Type an answer first."
     if (working !== null) return "Still working on the last request."
     await run("practice", () => practice.answer(text.trim()))
-    return null
+    // A critique that failed puts the question back; saying so keeps the
+    // answer in its box, to be sent again rather than typed again.
+    const after = practice.getState()
+    return after.stage === "question" ? after.error : null
   })
 
   ipcMain.handle("practice:skip", () => practice.skip())

@@ -1,0 +1,707 @@
+// Tests for electron/Gemini.ts and for how electron/OllamaClient.ts uses it.
+// A small server on this Mac stands in for Google and the fetch calls to
+// Ollama are answered here, so no model is involved, no real key is read and
+// nothing is charged. Run with: npm test
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import http from "node:http"
+import { createRequire } from "node:module"
+import os from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const require = createRequire(import.meta.url)
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const { Gemini, isGemini } = require(path.join(root, "dist-electron/Gemini.js"))
+const { OllamaClient } = require(path.join(root, "dist-electron/OllamaClient.js"))
+const config = require(path.join(root, "dist-electron/config.js"))
+
+const KEY = "a-made-up-key-for-these-tests"
+const MODEL = "gemini-3.5-flash-lite"
+
+// The events of one streamed reply, as Google sends them. `thought` comes
+// first, in a step of its own, as a model that thinks sends it; `parts` adds
+// a second part to the answer; `ends` is the status it ends with; a reply
+// left `open` goes on until the request is dropped; `broken` ends it before
+// the end; `error` ends it with one.
+function events({ words = [], thought, parts, ends = "completed", open, broken, error }) {
+  const out = []
+  let index = 0
+  if (thought) {
+    out.push({ event_type: "step.start", index, step: { type: "thought" } })
+    out.push({ event_type: "step.delta", index, delta: { type: "text", text: thought } })
+    out.push({ event_type: "step.stop", index })
+    index++
+  }
+  out.push({ event_type: "step.start", index, step: { type: "model_output", content: [] } })
+  for (const text of words) out.push({ event_type: "step.delta", index, delta: { type: "text", text } })
+  if (parts) {
+    out.push({ event_type: "step.stop", index })
+    index++
+    out.push({ event_type: "step.start", index, step: { type: "model_output", content: [{ type: "text", text: parts }] } })
+  }
+  // `error` is true for a usual code, a string for that code, or anything else for none.
+  if (error) {
+    const code = error === true ? "internal" : typeof error === "string" ? error : undefined
+    out.push({ event_type: "error", error: { code, message: "made-up trouble" } })
+  }
+  if (open || broken || error) return out
+  out.push({ event_type: "step.stop", index })
+  out.push({
+    event_type: "interaction.completed",
+    interaction: {
+      status: ends,
+      usage: { total_input_tokens: 5600, total_cached_tokens: 0, total_output_tokens: 40, total_thought_tokens: 0 }
+    }
+  })
+  return out
+}
+
+const refused = (status, message) => ({ status, body: JSON.stringify({ error: { code: status, message } }) })
+
+// A stand-in for Google: each request is answered with the next reply given,
+// and what was sent is kept. A reply of `silent` never answers.
+async function google(replies) {
+  const sent = []
+  const open = new Set()
+  const server = http.createServer((request, response) => {
+    let body = ""
+    request.on("data", (piece) => (body += piece))
+    request.on("end", () => {
+      sent.push({ url: request.url, method: request.method, headers: request.headers, raw: body, body: JSON.parse(body) })
+      const reply = replies.shift()
+      if (!reply) {
+        response.writeHead(500)
+        return response.end("{}")
+      }
+      if (reply.silent) return void open.add(response)
+      if (reply.status) {
+        response.writeHead(reply.status, { "content-type": "application/json" })
+        return response.end(reply.body)
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" })
+      const write = (list) => list.forEach((event) => response.write(`data: ${JSON.stringify(event)}\n\n`))
+      const all = events(reply)
+      const finish = (rest) => {
+        write(rest)
+        if (reply.open) return void open.add(response)
+        response.end()
+      }
+      // `quiet` stops sending for a while after so many events.
+      if (!reply.quiet) return finish(all)
+      write(all.slice(0, reply.quiet.after))
+      open.add(response)
+      setTimeout(() => {
+        if (!response.destroyed) finish(all.slice(reply.quiet.after))
+      }, reply.quiet.ms)
+    })
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const url = `http://127.0.0.1:${server.address().port}`
+  const close = () => {
+    for (const response of open) response.destroy()
+    server.closeAllConnections()
+    server.close()
+  }
+  return { sent, url, close }
+}
+
+// A stand-in for Ollama, in front of the real fetch, which still carries the
+// requests to the stand-in for Google.
+function ollama(replies = [], { held = [] } = {}) {
+  const sent = []
+  const quiet = [] // warming and reading back
+  const real = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith(config.OLLAMA_URL)) return real(url, init)
+    if (String(url).endsWith("/api/show")) return new Response(JSON.stringify({ capabilities: ["completion"] }))
+    if (String(url).endsWith("/api/ps")) return new Response(JSON.stringify({ models: held.map((name) => ({ name })) }))
+    const body = JSON.parse(init.body)
+    if (!body.stream) {
+      quiet.push(body)
+      return new Response("{}")
+    }
+    sent.push(body)
+    const reply = replies.shift()
+    assert.ok(reply, "Ollama was asked for more replies than the test gave")
+    if (reply.status) return new Response("no", { status: reply.status })
+    const lines = [...reply.map((piece) => ({ message: { content: piece } })), { done: true, done_reason: "stop" }]
+    return new Response(lines.map((line) => JSON.stringify(line)).join("\n") + "\n")
+  }
+  return { sent, quiet, restore: () => (globalThis.fetch = real) }
+}
+
+const calculator = (output = "ANSWER: 395") => {
+  const ran = []
+  return { ran, available: async () => true, run: async (code) => (ran.push(code), { done: true, output }) }
+}
+
+// A client with Gemini chosen, and both stand-ins.
+async function setUp({ replies = [], local = [], options = {}, calc = null, held } = {}) {
+  const remote = await google(replies)
+  const here = ollama(local, { held })
+  const usage = []
+  const gemini = new Gemini({ readKey: async () => KEY, baseURL: remote.url, onUsage: (u) => usage.push(u), ...options })
+  const client = new OllamaClient("gemma4:12b", calc, gemini, "gemma4:12b")
+  client.setModel(MODEL)
+  const notices = []
+  client.onNotice = (text) => notices.push(text)
+  const done = () => {
+    client.cancel()
+    here.restore()
+    remote.close()
+  }
+  return { remote, here, client, gemini, notices, usage, done }
+}
+
+async function say(client, question, image) {
+  let shown = ""
+  const reply = await client.send(question, image, (piece) => (shown += piece))
+  return { reply, shown }
+}
+
+const SUM = "What is 17 times 23, plus 4?"
+const WORKED = "17 x 23 + 4 = 395."
+const PROGRAM = ["```python\n", "print('ANSWER: 395')\n", "```"]
+
+test("Gemini is asked in the shape the Interactions API takes, and nothing goes to Ollama", { timeout: 10000 }, async () => {
+  assert.deepEqual(Object.keys(config.GEMINI_MODELS), [MODEL])
+  const { remote, here, client, usage, done } = await setUp({ replies: [{ words: ["Four", "."], thought: "hm" }] })
+  try {
+    const { reply, shown } = await say(client, "What is two plus two?")
+    assert.equal(reply, "Four.")
+    assert.equal(shown, "Four.") // its thinking is not shown
+    const [request] = remote.sent
+    assert.equal(request.method, "POST")
+    assert.equal(request.url, "/v1beta/interactions")
+    assert.equal(request.headers["x-goog-api-key"], KEY)
+    assert.equal(request.headers.authorization, undefined)
+    assert.ok(!request.url.includes(KEY))
+    assert.ok(!request.raw.includes(KEY))
+    assert.deepEqual(request.body, {
+      model: MODEL,
+      system_instruction: config.SYSTEM_PROMPT,
+      input: [
+        { type: "user_input", content: [{ type: "text", text: config.OPENING.user }] },
+        { type: "model_output", content: [{ type: "text", text: config.OPENING.assistant }] },
+        { type: "user_input", content: [{ type: "text", text: "What is two plus two?" }] }
+      ],
+      generation_config: { thinking_level: "minimal", thinking_summaries: "none", max_output_tokens: config.GEMINI_ANSWER_TOKENS },
+      store: false,
+      stream: true
+    })
+    assert.equal(here.sent.length, 0)
+    assert.deepEqual(usage, [{ model: MODEL, input: 5600, cached: 0, output: 40, thought: 0, status: "completed" }])
+  } finally {
+    done()
+  }
+})
+
+test("two parts of an answer are kept apart, and space before the first word is dropped", { timeout: 10000 }, async () => {
+  const { client, done } = await setUp({ replies: [{ words: ["\n", " First."], parts: "Second." }] })
+  try {
+    const { reply, shown } = await say(client, "Two things?")
+    assert.equal(reply, "First.\n\nSecond.")
+    assert.equal(shown, reply)
+  } finally {
+    done()
+  }
+})
+
+test("a screenshot goes to Gemini as a picture, and a follow-up carries the chat", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["A chart."] }, { words: ["Yes."] }] })
+  try {
+    await say(client, "What is on the screen?", "aGVsbG8=")
+    const asked = remote.sent[0].body.input.at(-1)
+    assert.equal(asked.type, "user_input")
+    assert.deepEqual(asked.content[0], { type: "image", data: "aGVsbG8=", mime_type: "image/png" })
+    assert.equal(asked.content[1].type, "text")
+    assert.match(asked.content[1].text, /What is on the screen\?$/)
+    await say(client, "Is it rising?")
+    const input = remote.sent[1].body.input
+    assert.ok(input.some((s) => s.type === "model_output" && s.content[0].text === "A chart."))
+    assert.deepEqual(
+      input.map((s) => s.type),
+      ["user_input", "model_output", "user_input", "model_output", "user_input", "model_output", "user_input"]
+    )
+  } finally {
+    done()
+  }
+})
+
+test("an answer that runs out of room is said to be cut short", { timeout: 10000 }, async () => {
+  const { client, done } = await setUp({ replies: [{ words: ["One, two,"], ends: "incomplete" }] })
+  try {
+    const { reply, shown } = await say(client, "Count to a million.")
+    assert.equal(reply, "One, two,")
+    assert.match(shown, /Cut short/)
+  } finally {
+    done()
+  }
+})
+
+const failures = [
+  ["a key that is refused", refused(400, "API key not valid. Please pass a valid API key."), /did not accept the saved Gemini key/],
+  ["a key without access", refused(403, "Permission denied."), /did not accept the saved Gemini key/],
+  ["a spending limit or quota", refused(429, "You exceeded your current quota, please check your plan and billing details."), /spending limit or quota/],
+  ["too many requests", refused(429, "Too many requests, slow down."), /limit on requests/],
+  ["a fault at their end", refused(500, "Internal error."), /returned an error \(500\)/],
+  ["an error in the stream", { error: true }, /stopped with an error \(internal\)/],
+  ["a reply that ends before the end", { broken: true }, /stopped before the end/],
+  ["a reply ended as failed", { ends: "failed" }, /ended the reply as failed/],
+  ["an error whose code is free text", { error: "your question was about made-up things" }, /stopped with an error \(unknown\)/],
+  ["an error with no code", { error: { none: true } }, /stopped with an error \(unknown\)/],
+  ["only blank space before the reply broke off", { words: ["\n", "  "], broken: true }, /stopped before the end/],
+  ["a finished reply with no words", { words: [] }, /sent no answer/],
+  ["a reply cut short before any words", { words: [], ends: "incomplete" }, /sent no answer/],
+  ["no reply in time", { silent: true }, /took too long/]
+]
+for (const [what, reply, why] of failures) {
+  test(`after ${what}, the model on this Mac answers and a notice says why`, { timeout: 10000 }, async () => {
+    const { here, client, notices, done } = await setUp({ replies: [reply], local: [["From ", "this Mac."]], options: { firstWordsMs: 300 } })
+    try {
+      const { reply: answer, shown } = await say(client, "What did you study?")
+      assert.equal(answer, "From this Mac.")
+      assert.equal(shown, "From this Mac.")
+      assert.equal(here.sent.length, 1)
+      assert.equal(here.sent[0].model, "gemma4:12b")
+      assert.equal(notices.length, 1)
+      assert.match(notices[0], why)
+      assert.match(notices[0], /, so gemma4:12b on this Mac is answering instead\.$/)
+      assert.ok(!notices[0].includes(KEY))
+      // Google's own words are left out: they can repeat what was sent.
+      assert.ok(!/valid|denied|exceeded|slow down|Internal|made-up/.test(notices[0]))
+    } finally {
+      done()
+    }
+  })
+}
+
+test("a refused key is read again for the next question", { timeout: 10000 }, async () => {
+  const remote = await google([refused(403, "no"), { words: ["Yes."] }])
+  const here = ollama([["Here."]])
+  try {
+    let reads = 0
+    const gemini = new Gemini({ readKey: async () => (reads++, KEY), baseURL: remote.url })
+    const client = new OllamaClient(MODEL, null, gemini, "gemma4:12b")
+    await say(client, "Hello?")
+    assert.equal((await say(client, "Again?")).reply, "Yes.")
+    assert.equal(reads, 2)
+  } finally {
+    here.restore()
+    remote.close()
+  }
+})
+
+test("a key removed from the Keychain is dropped the next time the app looks", { timeout: 10000 }, async () => {
+  const remote = await google([{ words: ["Yes."] }])
+  const here = ollama([["Here."]])
+  try {
+    let saved = KEY
+    const gemini = new Gemini({ readKey: async () => saved, baseURL: remote.url })
+    const client = new OllamaClient(MODEL, null, gemini, "gemma4:12b")
+    const notices = []
+    client.onNotice = (text) => notices.push(text)
+    assert.equal(await gemini.hasKey(), true)
+    assert.equal((await say(client, "Hello?")).reply, "Yes.")
+    saved = null
+    assert.equal(await gemini.hasKey(), false)
+    assert.equal((await say(client, "Again?")).reply, "Here.")
+    assert.equal(remote.sent.length, 1)
+    assert.match(notices[0], /No Gemini key is saved/)
+  } finally {
+    here.restore()
+    remote.close()
+  }
+})
+
+test("once a look finds no key, questions do not ask the Keychain again until the next look", { timeout: 10000 }, async () => {
+  const remote = await google([{ words: ["Yes."] }])
+  const here = ollama([["Here."], ["Here too."]])
+  try {
+    let saved = null
+    let reads = 0
+    const gemini = new Gemini({ readKey: async () => (reads++, saved), baseURL: remote.url })
+    const client = new OllamaClient(MODEL, null, gemini, "gemma4:12b")
+    assert.equal(await gemini.hasKey(), false)
+    await say(client, "Hello?")
+    saved = KEY
+    await say(client, "Again?")
+    assert.equal(reads, 1)
+    assert.equal(remote.sent.length, 0)
+    assert.equal(await gemini.hasKey(), true)
+    assert.equal((await say(client, "Now?")).reply, "Yes.")
+  } finally {
+    here.restore()
+    remote.close()
+  }
+})
+
+test("with Google out of reach, or no key, the model on this Mac answers", { timeout: 10000 }, async () => {
+  const gone = await google([])
+  const url = gone.url
+  gone.close()
+  const here = ollama([["Here."], ["Here too."]])
+  try {
+    const notices = []
+    for (const gemini of [new Gemini({ readKey: async () => KEY, baseURL: url }), new Gemini({ readKey: async () => null, baseURL: url })]) {
+      const client = new OllamaClient(MODEL, null, gemini, "bonsai-2:9b")
+      client.onNotice = (text) => notices.push(text)
+      await say(client, "Hello?")
+    }
+    assert.match(notices[0], /could not be reached/)
+    assert.match(notices[1], /No Gemini key is saved/)
+    assert.deepEqual(here.sent.map((body) => body.model), ["bonsai-2:9b", "bonsai-2:9b"])
+    assert.equal(await new Gemini({ readKey: async () => null }).hasKey(), false)
+    assert.equal(await new Gemini({ readKey: async () => KEY }).hasKey(), true)
+  } finally {
+    here.restore()
+  }
+})
+
+test("if the model on this Mac cannot answer either, the error says both and nothing claims otherwise", { timeout: 10000 }, async () => {
+  const { client, notices, done } = await setUp({ replies: [refused(500, "no")], local: [{ status: 404 }] })
+  try {
+    await assert.rejects(say(client, "Hello?"), /returned an error \(500\), and gemma4:12b on this Mac could not answer either: The model "gemma4:12b" is not installed/)
+    assert.equal(notices.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("given no means to ask Gemini, nothing is answered under its name", { timeout: 10000 }, async () => {
+  const here = ollama([])
+  try {
+    const client = new OllamaClient(MODEL)
+    await assert.rejects(say(client, "Hello?"), /Gemini is not set up/)
+    assert.equal(here.sent.length, 0)
+  } finally {
+    here.restore()
+  }
+})
+
+test("a pause after the first words is waited for only so long", { timeout: 15000 }, async () => {
+  const options = { firstWordsMs: 300, idleMs: 1000 }
+  // A short pause: waited for.
+  const slow = await setUp({ options, replies: [{ words: ["Done", "."], quiet: { after: 2, ms: 500 } }] })
+  try {
+    assert.equal((await say(slow.client, "Slowly.")).reply, "Done.")
+    assert.equal(slow.notices.length, 0)
+  } finally {
+    slow.done()
+  }
+  // Nothing at all within the first-words time: the model on this Mac takes over.
+  const late = await setUp({ options, local: [["Here."]], replies: [{ words: ["Late."], quiet: { after: 1, ms: 600 } }] })
+  try {
+    assert.equal((await say(late.client, "Quickly.")).reply, "Here.")
+    assert.match(late.notices[0], /took too long/)
+  } finally {
+    late.done()
+  }
+})
+
+test("once Gemini has begun, a failure is reported rather than patched over", { timeout: 10000 }, async () => {
+  for (const reply of [{ words: ["The answer is"], broken: true }, { words: ["The answer is"], quiet: { after: 2, ms: 800 } }]) {
+    const { here, client, notices, remote, done } = await setUp({ replies: [reply, { words: ["Sorry."] }], options: { idleMs: 200 } })
+    try {
+      await assert.rejects(say(client, SUM), /part-way through\. Ask again\.$/)
+      assert.equal(here.sent.length, 0)
+      assert.equal(notices.length, 0)
+      // The half answer is not part of the conversation.
+      await say(client, "Again?")
+      assert.ok(!remote.sent[1].raw.includes("The answer is"))
+    } finally {
+      done()
+    }
+  }
+})
+
+test("a stop reaches Gemini and is not answered by the model on this Mac", { timeout: 10000 }, async () => {
+  const { here, client, notices, done } = await setUp({ replies: [{ words: ["Well,"], open: true }] })
+  try {
+    let begun
+    const started = new Promise((resolve) => (begun = resolve))
+    const sending = client.send("Tell me a story.", undefined, () => begun())
+    await started
+    client.cancel()
+    await assert.rejects(sending, /^Error: Cancelled\.$/)
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("a stop before Gemini's first words is not answered by the model on this Mac either", { timeout: 10000 }, async () => {
+  const { remote, here, client, notices, done } = await setUp({ replies: [{ silent: true }] })
+  try {
+    const sending = client.send("Tell me a story.", undefined, () => {})
+    while (remote.sent.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+    client.cancel()
+    await assert.rejects(sending, /^Error: Cancelled\.$/)
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("the program that checks a sum is written on this Mac, never by Gemini", { timeout: 10000 }, async () => {
+  const calc = calculator()
+  const { remote, here, client, done } = await setUp({ calc, replies: [{ words: [WORKED] }], local: [PROGRAM] })
+  try {
+    await say(client, SUM)
+    assert.equal(await client.check(SUM), config.CHECK_NOTE.replace("{answer}", "395"))
+    assert.deepEqual(calc.ran, ["print('ANSWER: 395')\n"])
+    assert.equal(remote.sent.length, 1)
+    assert.equal(here.sent.length, 1)
+    assert.equal(here.sent[0].model, "gemma4:12b")
+    assert.deepEqual(here.sent[0].messages, [
+      { role: "system", content: config.CHECK_PROMPT },
+      { role: "user", content: SUM }
+    ])
+  } finally {
+    done()
+  }
+})
+
+test("warming and keeping loaded look after the stand-in and never ask Gemini", { timeout: 10000 }, async () => {
+  for (const [held, state] of [
+    [[], "absent"],
+    [["gemma4:12b"], "loaded"]
+  ]) {
+    const { remote, here, client, done } = await setUp({ held })
+    try {
+      await client.warm()
+      assert.deepEqual(here.quiet.map((b) => b.model), ["gemma4:12b"])
+      assert.equal(await client.stayLoaded(), state)
+      assert.equal(remote.sent.length, 0)
+    } finally {
+      done()
+    }
+  }
+})
+
+// A practice session with no notes, saved in a folder of its own.
+async function practising(client, run, search = async () => []) {
+  const { Practice } = require(path.join(root, "dist-electron/Practice.js"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-practice-"))
+  const notes = { pinnedText: () => [], search }
+  const practice = new Practice(client, notes, () => ({ pinned: [], exclude: [] }), dir, () => {}, path.join(dir, "vault"))
+  try {
+    await run(practice)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const QUESTIONS = "1. Why do you want to trade energy?\n2. What is a spark spread, in your own words?\n"
+
+test("practice asks Gemini without warming the stand-in first", { timeout: 10000 }, async () => {
+  const { remote, here, client, notices, done } = await setUp({ replies: [{ words: [QUESTIONS] }, { words: ["**Accuracy** 4/5"] }] })
+  try {
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      assert.equal(practice.getState().stage, "question")
+      assert.equal(practice.getState().standIn, null)
+      assert.equal(here.quiet.length, 0)
+      await practice.answer("Because I like markets.")
+      assert.equal(remote.sent.length, 2)
+      for (const { body } of remote.sent) {
+        assert.equal(body.stream, true)
+        assert.equal(body.store, false)
+        assert.equal(body.generation_config.max_output_tokens, config.GEMINI_ANSWER_TOKENS)
+      }
+      assert.equal(practice.getState().turns[0].standIn, undefined)
+      assert.equal(here.sent.length, 0)
+      assert.equal(notices.length, 0)
+    })
+  } finally {
+    done()
+  }
+})
+
+test("practice says, on screen and in the saved session, when the model on this Mac wrote for Gemini", { timeout: 10000 }, async () => {
+  const { client, notices, done } = await setUp({
+    replies: [refused(500, "no"), { words: ["**Accuracy** 4/5"] }, refused(500, "no")],
+    local: [[QUESTIONS], ["**Accuracy** 2/5"]]
+  })
+  try {
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      assert.match(practice.getState().standIn, /so gemma4:12b on this Mac wrote these questions\.$/)
+      await practice.answer("Because I like markets.")
+      assert.equal(practice.getState().turns[0].standIn, undefined)
+      practice.next()
+      await practice.answer("Gas against power.")
+      assert.match(practice.getState().turns[1].standIn, /so gemma4:12b on this Mac wrote this critique\.$/)
+      const saved = fs.readFileSync(practice.getState().file, "utf8")
+      assert.match(saved, /written by Gemini, except where a line says otherwise/)
+      assert.match(saved, /\*Google returned an error \(500\), so gemma4:12b on this Mac wrote these questions\.\*/)
+      assert.equal(saved.match(/wrote this critique/g).length, 1)
+      // Said in the practice panel, not in the chat, which is out of sight.
+      assert.equal(notices.length, 0)
+    })
+  } finally {
+    done()
+  }
+})
+
+test("questions Gemini broke off before any were shown are written on this Mac instead", { timeout: 10000 }, async () => {
+  const { client, done } = await setUp({ replies: [{ words: ["1. Why do you want to trade energy?\n"], broken: true }], local: [[QUESTIONS]] })
+  try {
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      assert.equal(practice.getState().stage, "question")
+      assert.equal(practice.getState().questions.length, 2)
+      assert.match(practice.getState().standIn, /^Gemini's reply stopped before the end, so gemma4:12b on this Mac wrote these questions\.$/)
+    })
+  } finally {
+    done()
+  }
+})
+
+test("a critique Gemini broke off puts the question back with the reason", { timeout: 10000 }, async () => {
+  const { here, client, done } = await setUp({ replies: [{ words: [QUESTIONS] }, { words: ["**Accuracy**"], broken: true }] })
+  try {
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      await practice.answer("Because I like markets.")
+      const state = practice.getState()
+      assert.equal(state.stage, "question")
+      assert.equal(state.turns.length, 0)
+      assert.match(state.error, /part-way through\. Ask again\.$/)
+      assert.equal(here.sent.length, 0)
+    })
+  } finally {
+    done()
+  }
+})
+
+test("a session that changes model part-way says which model wrote each part", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["**Accuracy** 4/5"] }], local: [[QUESTIONS], ["**Accuracy** 2/5"]] })
+  try {
+    client.setModel("gemma4:12b")
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      await practice.answer("Because I like markets.")
+      practice.next()
+      client.setModel(MODEL)
+      await practice.answer("Gas against power.")
+      assert.equal(remote.sent.length, 1)
+      const saved = fs.readFileSync(practice.getState().file, "utf8")
+      assert.match(saved, /^- Model chosen: gemma4:12b, gemini-3\.5-flash-lite$/m)
+      assert.match(saved, /written by the model named under each, except where a line says otherwise\./)
+      assert.match(saved, /\*Questions asked of gemma4:12b\.\*/)
+      assert.deepEqual(saved.match(/\*Critique asked of [^*]+\*/g), [
+        "*Critique asked of gemma4:12b.*",
+        "*Critique asked of gemini-3.5-flash-lite.*"
+      ])
+    })
+  } finally {
+    done()
+  }
+})
+
+test("a model chosen while the notes are searched is the one credited with the critique", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["**Accuracy** 4/5"] }], local: [[QUESTIONS]] })
+  try {
+    client.setModel("gemma4:12b")
+    const search = async () => (client.setModel(MODEL), [])
+    await practising(
+      client,
+      async (practice) => {
+        await practice.start("A made-up analyst role")
+        await practice.answer("Because I like markets.")
+        assert.equal(remote.sent.length, 1)
+        assert.equal(practice.getState().turns[0].model, MODEL)
+        const saved = fs.readFileSync(practice.getState().file, "utf8")
+        assert.match(saved, /\*Questions asked of gemma4:12b\.\*/)
+        assert.match(saved, /\*Critique asked of gemini-3\.5-flash-lite\.\*/)
+      },
+      search
+    )
+  } finally {
+    done()
+  }
+})
+
+test("a Keychain that cannot be read is not taken for no key", { timeout: 10000 }, async () => {
+  const remote = await google([{ words: ["Yes."] }, { words: ["Still yes."] }])
+  const here = ollama([["Here."]])
+  try {
+    let locked = true
+    const readKey = async () => {
+      if (locked) throw new Error("locked")
+      return KEY
+    }
+    const gemini = new Gemini({ readKey, baseURL: remote.url })
+    const client = new OllamaClient(MODEL, null, gemini, "gemma4:12b")
+    const notices = []
+    client.onNotice = (text) => notices.push(text)
+    assert.equal(await gemini.hasKey(), false)
+    assert.equal((await say(client, "Hello?")).reply, "Here.")
+    assert.match(notices[0], /^The Keychain could not be read, so gemma4:12b on this Mac is answering instead\.$/)
+    locked = false
+    // The next question reads it again, with no look in between.
+    assert.equal((await say(client, "Again?")).reply, "Yes.")
+    locked = true
+    // A look that fails keeps the key already read.
+    assert.equal(await gemini.hasKey(), true)
+    assert.equal((await say(client, "Now?")).reply, "Still yes.")
+    assert.equal(remote.sent.length, 2)
+  } finally {
+    here.restore()
+    remote.close()
+  }
+})
+
+test("a session on one model names it once and nothing more", { timeout: 10000 }, async () => {
+  const here = ollama([[QUESTIONS], ["**Accuracy** 2/5"]])
+  try {
+    const client = new OllamaClient("gemma4:12b")
+    await practising(client, async (practice) => {
+      await practice.start("A made-up analyst role")
+      await practice.answer("Because I like markets.")
+      const saved = fs.readFileSync(practice.getState().file, "utf8")
+      assert.match(saved, /^- Model chosen: gemma4:12b$/m)
+      assert.match(saved, /written by a small local model\./)
+      assert.ok(!saved.includes("asked of"))
+    })
+  } finally {
+    here.restore()
+  }
+})
+
+test("with a model on this Mac chosen, nothing goes to Google and no key is read", { timeout: 10000 }, async () => {
+  const here = ollama([["Local."]], { held: [] })
+  try {
+    const gemini = new Gemini({
+      readKey: async () => {
+        throw new Error("the key was read")
+      },
+      baseURL: "http://127.0.0.1:9"
+    })
+    const client = new OllamaClient("gemma4:12b", null, gemini)
+    assert.equal((await say(client, "Hello?")).reply, "Local.")
+    await client.warm()
+    assert.equal(await client.stayLoaded(), "absent")
+  } finally {
+    here.restore()
+  }
+})
+
+test("choosing Gemini keeps the model on this Mac as its stand-in", () => {
+  const client = new OllamaClient("bonsai-2:9b")
+  assert.equal(client.getLocalModel(), "bonsai-2:9b")
+  client.setModel(MODEL)
+  client.setModel(MODEL)
+  assert.equal(client.getModel(), MODEL)
+  assert.equal(client.getLocalModel(), "bonsai-2:9b")
+  client.setModel("gemma4:12b")
+  assert.equal(client.getLocalModel(), "gemma4:12b")
+  assert.equal(isGemini(MODEL), true)
+  assert.equal(isGemini("gemma4:12b"), false)
+  assert.equal(isGemini("toString"), false)
+})

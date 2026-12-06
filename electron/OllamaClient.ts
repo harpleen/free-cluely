@@ -12,6 +12,7 @@ import {
   CHECK_TEMPERATURE,
   CHECK_TOKENS,
   CONTEXT_TOKENS,
+  DEFAULT_MODEL,
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
   LINK,
@@ -19,8 +20,10 @@ import {
   OLLAMA_URL,
   OPENING,
   SYSTEM_PROMPT,
+  GEMINI_ANSWER_TOKENS,
   VOICE_INTRO
 } from "./config"
+import { type Gemini, GeminiError, isGemini } from "./Gemini"
 import { leansOnEarlier, opensAsFollowUp, picksUpEarlier, wantsCheck } from "./questions"
 
 // How long Ollama keeps the model in memory after a request. Its default
@@ -134,8 +137,9 @@ export function printedAnswer(output: string): string | null {
   return answer && !NOTHING.test(answer) && answer.length <= 200 ? answer : null
 }
 
-// Talks to Ollama on this machine and nothing else. Holds the conversation
-// so each question is answered with the earlier ones in view.
+// Talks to Ollama on this machine, and, only while a Gemini model is
+// chosen, to Google (see Gemini.ts). Holds the conversation so each
+// question is answered with the earlier ones in view.
 //
 // Speed rests on one rule: every request starts with the same text (the
 // rules, the fixed notes and the opening exchange), so the model reads
@@ -148,16 +152,30 @@ export class OllamaClient {
   private controller: AbortController | null = null
   private fixed: FixedNotes = { any: false }
 
+  // `model` is the chosen one: a model Ollama runs, or a Gemini model, which
+  // `gemini` asks. `standIn` is then the local model that answers when
+  // Gemini cannot, and writes the sum check's programs.
   constructor(
     private model: string,
-    private readonly calculator: Calculator | null = null
+    private readonly calculator: Calculator | null = null,
+    private readonly gemini: Gemini | null = null,
+    private standIn: string = DEFAULT_MODEL
   ) {}
+
+  // Told when the local model answers in Gemini's place.
+  onNotice: (text: string) => void = () => {}
 
   getModel(): string {
     return this.model
   }
 
+  // The model Ollama holds: the chosen one, or Gemini's stand-in.
+  getLocalModel(): string {
+    return isGemini(this.model) ? this.standIn : this.model
+  }
+
   setModel(name: string): void {
+    if (isGemini(name) && !isGemini(this.model)) this.standIn = this.model
     this.model = name
     this.thinking = undefined
   }
@@ -173,7 +191,7 @@ export class OllamaClient {
         const response = await fetch(`${OLLAMA_URL}/api/show`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: this.model }),
+          body: JSON.stringify({ model: this.getLocalModel() }),
           signal: AbortSignal.timeout(5000)
         })
         // A model that is not installed yet has no answer to give: ask
@@ -211,6 +229,11 @@ export class OllamaClient {
 
   private settle(system: string): void {
     this.dropSettle()
+    // Google keeps what it has read by itself (see Gemini.ts).
+    if (isGemini(this.model)) {
+      this.settled = Promise.resolve()
+      return
+    }
     const controller = new AbortController()
     this.settling = controller
     const messages = [...this.opened(system, this.history), { role: "user", content: LINK.user }]
@@ -339,7 +362,8 @@ export class OllamaClient {
           if (codeIn(reply) !== null) enough.abort()
         },
         () => (cut = true),
-        CHECK_TOKENS
+        CHECK_TOKENS,
+        "check"
       )
     } catch (error) {
       if (!enough.signal.aborted) throw error
@@ -391,12 +415,12 @@ export class OllamaClient {
 
   // The fixed start of every chat request: rules, then how the user
   // speaks, then their pinned notes.
-  private system(): string {
-    if (!this.fixed.any) return SYSTEM_PROMPT
+  private system(fixed: FixedNotes = this.fixed): string {
+    if (!fixed.any) return SYSTEM_PROMPT
     return [
       NOTES_PROMPT.replace("{today}", this.today),
-      this.fixed.voice ? `${VOICE_INTRO}\n\n${this.fixed.voice}` : "",
-      this.fixed.pinned ?? ""
+      fixed.voice ? `${VOICE_INTRO}\n\n${fixed.voice}` : "",
+      fixed.pinned ?? ""
     ]
       .filter(Boolean)
       .join("\n\n")
@@ -426,12 +450,19 @@ export class OllamaClient {
     await this.warmSystem(this.system())
   }
 
-  // The same, for any fixed system prompt (practice mode has its own). The
-  // request stops at the end of the opening user turn, which leaves Ollama
-  // a point to resume from that every later request shares.
+  // The same, for any fixed system prompt (practice mode has its own). Only
+  // the model on this Mac is asked: while Gemini is chosen that is its
+  // stand-in, which reads the notes so that it can take over without a
+  // wait. Google is sent nothing ahead of a question (see Gemini.warm).
   async warmSystem(system: string): Promise<void> {
     if (this.controller) return
     this.dropSettle()
+    return this.warmLocal(system)
+  }
+
+  // The request stops at the end of the opening user turn, which leaves
+  // Ollama a point to resume from that every later request shares.
+  private async warmLocal(system: string): Promise<void> {
     try {
       const extra = await this.extraOptions()
       await fetch(`${OLLAMA_URL}/api/chat`, {
@@ -439,7 +470,7 @@ export class OllamaClient {
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(120000),
         body: JSON.stringify({
-          model: this.model,
+          model: this.getLocalModel(),
           ...extra,
           stream: false,
           keep_alive: KEEP_ALIVE,
@@ -460,14 +491,17 @@ export class OllamaClient {
   // notes it read at start-up are not thrown away after half an hour of
   // quiet. Returns "absent" when Ollama is running but no longer holds the
   // model (the caller then has it read the notes again), "loaded" when it
-  // does, and "unknown" when Ollama cannot be reached.
+  // does, and "unknown" when Ollama cannot be reached. While Gemini is
+  // chosen this looks after its stand-in and never asks anything of Gemini,
+  // as each request to it costs money.
   async stayLoaded(): Promise<"loaded" | "absent" | "unknown"> {
     if (this.controller) return "loaded"
+    const model = this.getLocalModel()
     try {
       const response = await fetch(`${OLLAMA_URL}/api/ps`, { signal: AbortSignal.timeout(3000) })
       if (!response.ok) return "unknown"
       const data = (await response.json()) as { models?: { name?: string; model?: string }[] }
-      const held = (data.models ?? []).some((m) => m.name === this.model || m.model === this.model)
+      const held = (data.models ?? []).some((m) => m.name === model || m.model === model)
       if (!held) return "absent"
       // A request with no messages only resets Ollama's clock for the
       // model. The context size must match every other request, or Ollama
@@ -476,7 +510,7 @@ export class OllamaClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ model: this.model, messages: [], keep_alive: KEEP_ALIVE, options: { num_ctx: CONTEXT_TOKENS } })
+        body: JSON.stringify({ model, messages: [], keep_alive: KEEP_ALIVE, options: { num_ctx: CONTEXT_TOKENS } })
       })
       return "loaded"
     } catch {
@@ -508,7 +542,7 @@ export class OllamaClient {
           "--header",
           "Content-Type: application/json",
           "--data",
-          JSON.stringify({ model: this.model, messages: [], keep_alive: 0 }),
+          JSON.stringify({ model: this.getLocalModel(), messages: [], keep_alive: 0 }),
           `${OLLAMA_URL}/api/chat`
         ],
         { detached: true, stdio: "ignore" }
@@ -529,7 +563,7 @@ export class OllamaClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(1500),
-        body: JSON.stringify({ model: this.model, messages: [], keep_alive: 0 })
+        body: JSON.stringify({ model: this.getLocalModel(), messages: [], keep_alive: 0 })
       })
     } catch {
       // Ollama lets go by itself after KEEP_ALIVE anyway.
@@ -636,12 +670,16 @@ export class OllamaClient {
   }
 
   // A one-off request with its own system prompt, used by practice mode.
-  // It is not added to the conversation and does not see it.
+  // It is not added to the conversation and does not see it. `onStandIn` is
+  // told, in place of onNotice, if the model on this Mac answers for Gemini.
+  // Without onChunk nothing is shown until the end, so a reply from Gemini
+  // that fails part-way can still be given by the stand-in.
   async once(
     system: string,
     user: string,
     temperature: number,
-    onChunk: (piece: string) => void = () => {}
+    onChunk?: (piece: string) => void,
+    onStandIn?: (why: string, model: string) => void
   ): Promise<string> {
     if (this.controller) throw new Error("Still answering the last question.")
     this.dropSettle()
@@ -652,22 +690,106 @@ export class OllamaClient {
         this.opened(system, [{ role: "user", content: user }]),
         temperature,
         this.controller.signal,
-        onChunk
+        onChunk ?? (() => {}),
+        undefined,
+        undefined,
+        "once",
+        onStandIn,
+        onChunk !== undefined
       )
     } finally {
       this.controller = null
     }
   }
 
-  // Sends the messages and returns the reply, calling onChunk with each
-  // piece as it arrives, and onCutShort if the model ran out of room, or
-  // reached `maxTokens`, before it had finished.
+  // Sends the messages to the chosen model and returns the reply, calling
+  // onChunk with each piece as it arrives, and onCutShort if the model ran
+  // out of room, or reached `maxTokens`, before it had finished. `kind` is
+  // a turn of the chat, a one-off request, or one for a program (see
+  // program).
+  //
+  // A program is always written on this Mac, whichever model answers: the
+  // check is a second look that costs nothing and sends nothing anywhere
+  // (with the local model's programs under Gemini's answers, an estimated
+  // 105 of the 115 kept-back maths questions end right, against 100 for
+  // Gemini alone; 6 Dec 2026).
+  //
+  // When Gemini cannot answer, the stand-in on this Mac does, and onStandIn
+  // is told why once it has begun. Not if some of Gemini's words are already
+  // on screen: two models' halves of an answer do not make one. `shown` is
+  // false when the caller shows nothing until the reply is complete.
   private async stream(
     messages: WireMessage[],
     temperature: number,
     signal: AbortSignal,
     onChunk: (piece: string) => void,
     onCutShort: () => void = () => {},
+    maxTokens?: number,
+    kind: "chat" | "once" | "check" = "chat",
+    onStandIn: (why: string, model: string) => void = (why, model) =>
+      this.onNotice(`${why}, so ${model} on this Mac is answering instead.`),
+    shown = true
+  ): Promise<string> {
+    if (!isGemini(this.model) || kind === "check") {
+      return this.askOllama(messages, temperature, signal, onChunk, onCutShort, maxTokens)
+    }
+    // Not a case for the stand-in: a test runner that forgot to pass Gemini
+    // would measure the model on this Mac under Gemini's name.
+    if (!this.gemini) throw new Error("Gemini is not set up")
+    let begun = false
+    let why: string
+    try {
+      // Gemini has its own room for an answer: any thinking counts towards it.
+      return await this.gemini.stream(
+        this.model,
+        messages,
+        signal,
+        (piece) => {
+          if (shown) begun = true
+          onChunk(piece)
+        },
+        onCutShort,
+        GEMINI_ANSWER_TOKENS
+      )
+    } catch (error) {
+      if (!(error instanceof GeminiError)) throw error // stopped, for one
+      if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)
+      why = error.message
+    }
+    const model = this.standIn
+    let said = false
+    const say = () => {
+      if (said) return
+      said = true
+      onStandIn(why, model)
+    }
+    try {
+      const reply = await this.askOllama(
+        messages,
+        temperature,
+        signal,
+        (piece) => {
+          say()
+          onChunk(piece)
+        },
+        onCutShort,
+        maxTokens
+      )
+      say()
+      return reply
+    } catch (error) {
+      if (signal.aborted) throw error
+      const also = error instanceof Error ? error.message : String(error)
+      throw new Error(`${why}, and ${model} on this Mac could not answer either: ${also}`)
+    }
+  }
+
+  private async askOllama(
+    messages: WireMessage[],
+    temperature: number,
+    signal: AbortSignal,
+    onChunk: (piece: string) => void,
+    onCutShort: () => void,
     maxTokens?: number
   ): Promise<string> {
     const extra = await this.extraOptions()
@@ -678,7 +800,7 @@ export class OllamaClient {
         headers: { "Content-Type": "application/json" },
         signal,
         body: JSON.stringify({
-          model: this.model,
+          model: this.getLocalModel(),
           ...extra,
           stream: true,
           keep_alive: KEEP_ALIVE,
@@ -692,8 +814,9 @@ export class OllamaClient {
     }
 
     if (response.status === 404) {
+      const model = this.getLocalModel()
       throw new Error(
-        `The model "${this.model}" is not installed. Run \`ollama pull ${this.model}\` in a terminal, or pick another model under Models.`
+        `The model "${model}" is not installed. Run \`ollama pull ${model}\` in a terminal, or pick another model under Models.`
       )
     }
     if (!response.ok || !response.body) {

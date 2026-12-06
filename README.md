@@ -1,6 +1,6 @@
 # Free Cluely (local fork)
 
-A small desktop overlay for interview questions on a Mac. It hears the questions asked on a call, or you screenshot or type one, and a model running on your own computer answers from your own notes. Nothing is sent to a cloud service, and it costs nothing to run.
+A small desktop overlay for interview questions on a Mac. It hears the questions asked on a call, or you screenshot or type one, and a model running on your own computer answers from your own notes. As it comes, nothing is sent to a cloud service and it costs nothing to run. You can choose [Gemini](#gemini-optional-and-paid) instead, which is paid and sends each question over the internet.
 
 This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free-cluely), cut down and changed. See [AUDIT.md](AUDIT.md) for what was wrong with the original and [Changes from upstream](#changes-from-upstream) for what is different.
 
@@ -12,17 +12,17 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 - **Check a sum.** Under a worked sum or puzzle the app can add the figure printed by a short program it has run. See [Checking sums](#checking-sums).
 - **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
 - **Practise an interview.** The Practice button runs a mock interview for a role you describe and critiques each answer against your notes. See [Practice mode](#practice-mode).
-- **Choose the model.** The Models button lists whatever is installed in Ollama.
+- **Choose the model.** The Models button lists whatever is installed in Ollama, and Google's Gemini once you have saved a key of your own.
 
 ## What it does not do
 
-- No cloud models and no API keys. The only address the app talks to is Ollama on `127.0.0.1:11434`, and that address is fixed in the code. Ollama can also offer models that run on its own cloud service through that same address; the app leaves them out of the Models list, and `OLLAMA_NO_CLOUD=1` (see [Setup](#setup)) switches them off in Ollama itself.
+- No cloud model unless you choose one. The app talks to Ollama on `127.0.0.1:11434` and, only while a Gemini model is chosen, to Google at `generativelanguage.googleapis.com`; both addresses are fixed in the code. Ollama can also offer models that run on its own cloud service through its local address; the app leaves them out of the Models list, and `OLLAMA_NO_CLOUD=1` (see [Setup](#setup)) switches them off in Ollama itself.
 - No microphone. Listening takes the Mac's own sound output, so your voice is never heard.
 - Nothing heard is written to disk: no sound and no transcript. While listening, the last 120 words heard are held in memory (the strip shows the last 40) and dropped when listening stops; a question passed to the model stays in the chat until you reset it or quit.
 - No telemetry, analytics or update checks.
 - It never writes to the vault.
 
-One command can use the network, and only when you run it yourself: `fc-helper install-speech` downloads Apple's speech model from Apple if the Mac does not have it (see [Listening](#listening)).
+Apart from Gemini, while it is chosen, one command can use the network, and only when you run it yourself: `fc-helper install-speech` downloads Apple's speech model from Apple if the Mac does not have it (see [Listening](#listening)).
 
 ## How fast it is
 
@@ -118,6 +118,41 @@ The default is `gemma4:12b` on a Mac with 24 GB or more and `bonsai-2:9b` on a s
 
 **Memory.** `gemma4:12b` takes 8 GB when it loads. Ollama 0.40 then keeps up to 8 GB of the model's saved places as a conversation goes on, a fixed limit in Ollama that no setting changes, so the total climbs to about 16 GB over the first dozen questions and stays there. On a 24 GB Mac that leaves room for a browser and a call. Quitting the app frees all of it at once.
 
+## Gemini (optional, and paid)
+
+The Models button can also offer Gemini 3.5 Flash-Lite, one of Google's models, which runs on Google's computers and is charged for by use. Choose it and the app asks it instead of the model on this Mac, for answers and in practice mode. The notes are still searched on this Mac, and the program that checks a sum is still written there, so Ollama is still needed.
+
+**Why it is offered.** On 115 typed maths and reasoning questions, the model on this Mac with its sum check and Gemini Flash-Lite got about the same number right in the end (103 and 100). The difference is time: Gemini had 97 right answers on screen within 2 seconds, against 31 for the model on this Mac, whose answers start with working and whose check can take a minute. On the 25 questions about the user's notes (see [Your notes](#your-notes)), marked side by side with an answer of `gemma4:12b`'s on 6 December, none of Gemini's was marked wrong (four had minor faults) against one of `gemma4:12b`'s, and every one of Gemini's came within 2 seconds. Marks vary between runs and markers: the final build's earlier marking above found no wrong answer from `gemma4:12b` either. With a CV and a story bank pinned, a question costs about $0.002.
+
+**What goes to Google.**
+
+- With each question: the app's rules, your voice note, your pinned notes, passages found in your other notes, the recent chat and the question (for a call, the words heard, never the sound). With a screenshot, the text read from it; with Ctrl+Option+Shift+S, or when no text can be read, the picture as well. The screen text, passages and any picture go again with each follow-up until the chat is cut back or reset (a picture also until another takes its place). A question that picks up the last answer also carries the figure its check printed.
+- In practice mode: the role, the question, the answer you type, your pinned notes and passages found in your other notes.
+- Nothing ahead of a question, and nothing to check a sum: the question goes to the model on this Mac for that.
+
+Each request asks Google not to keep the conversation (`store: false`). Check Google's terms for the Gemini API, which treat free and paid use differently, for how long it keeps what is sent and whether it may use it.
+
+**When Gemini cannot answer** (no key, no network, a spending limit, an error, an empty reply, or no words of an answer within 4 seconds), the model on this Mac answers instead and a note says why (in practice mode, in the practice panel and the saved session). A request given up after 4 seconds may still be charged. If Gemini stops part-way through an answer in the chat, what it had written stays, with the reason under it, and you ask again; in practice mode the half-written critique is dropped and your answer stays in its box, to send again.
+
+**Setting it up.**
+
+1. In [Google AI Studio](https://aistudio.google.com), create an API key in a Google Cloud project with billing set up, and set a spending limit for the project.
+2. Save the key in the Mac's Keychain. Run this in Terminal and paste the key when asked, twice (it does not show as you paste, and it never appears on a command line):
+
+```bash
+security add-generic-password -U -a "$USER" -s gemini-trial -w
+```
+
+3. Press Models in the app and pick Gemini 3.5 Flash-Lite.
+
+The app never writes the key to a file. As with a key kept in a file, any program run on this Mac under your account could read it (with Apple's `security` tool, which the app uses); if in doubt, delete the key in AI Studio. To remove it from the Mac:
+
+```bash
+security delete-generic-password -s gemini-trial
+```
+
+The app reads the Keychain again each time the Models panel opens, so a key removed or replaced there is dropped or taken up from then on; quit the app to be certain.
+
 ## Checking sums
 
 When a typed or heard question has figures to work with and the answer shows its working, the app asks the model, in a second request, for a short Python program that solves the question on its own. It runs the program and puts what it prints under the answer: **Checked by running code:** `1200`. The line can differ from the answer above it, and it can be wrong too, since the model wrote the program.
@@ -136,7 +171,7 @@ Press **Practice** on the bar (the button then reads **Chat**, which takes you b
 3. **Read the critique.** Each answer is checked against your pinned notes and the three closest passages, and comes back in five parts: Accuracy and Structure with a score out of 5, Gaps (what your notes have that the answer left out), Change first (the one change that would help most), and Length. The notes used are listed under it.
 4. **Review it later.** The session is saved after every answer as a Markdown file named by date, time and role: in `~/Library/Application Support/free-cluely/sessions/` by the installed app, and in `sessions/` in this folder (which git ignores) when run from source. Past sessions opens the folder. Nothing is written to the vault.
 
-**How far to trust a critique.** It is written by a small model, so treat it as a prompt to check, not a mark. In three test runs on an 8 GB M1 with `bonsai-2:9b` (25 November 2026), using an answer with four planted errors:
+**How far to trust a critique.** On this Mac it is written by a small model, so treat it as a prompt to check, not a mark. In three test runs on an 8 GB M1 with `bonsai-2:9b` (25 November 2026), using an answer with four planted errors:
 
 - a wrong degree class and an invented team size were caught every time, with the notes' own wording quoted;
 - an invented revenue claim was caught twice;
@@ -252,6 +287,7 @@ Drag the bar to move the window.
 
 ## Privacy
 
+- With Gemini chosen, your questions, text from your notes, the recent chat and text or pictures from the screen go to Google: the full list is under [Gemini](#gemini-optional-and-paid). The points below are about the app's own copies. Resetting the chat or quitting clears those, not what Google has received.
 - Sound from the Mac's output goes to the helper process and no further. The words it becomes are held in memory, the last 120 of them, and are dropped when listening stops; questions passed to the model stay in the chat until you reset it or quit.
 - Screenshots are written to a temporary file, read and deleted at once. The temporary folder is also emptied when the app starts and when it quits.
 - The chat lives in memory and is gone when you reset it or quit.
@@ -265,7 +301,7 @@ Drag the bar to move the window.
 npm test
 ```
 
-Builds the helper and runs 119 tests: the question rules, the logic that turns heard words into questions, how notes are split into passages, how maths is shown, the check of sums and its sandbox, the part of the app that runs the helper, and hearing itself. The last of these speaks questions with macOS's `say`, plays them into the helper's recogniser at the speed of speech, and checks that each question comes out once, word for word, and how soon. It needs no call, no microphone and no permission.
+Builds the helper and runs 159 tests: the question rules, the logic that turns heard words into questions, how notes are split into passages, how maths is shown, the check of sums and its sandbox, Gemini (against a stand-in for Google on this Mac: no key is read and nothing is charged), the part of the app that runs the helper, and hearing itself. The last of these speaks questions with macOS's `say`, plays them into the helper's recogniser at the speed of speech, and checks that each question comes out once, word for word, and how soon. It needs no call, no microphone and no permission.
 
 Starting the capture of the Mac's sound can make macOS ask for its permission, so the test that the helper's capture starts, stays up and stops is separate and off by default. It skips the permission check, so it does not show that sound is heard. Run it at the Mac, and if macOS asks, answer it at once:
 
@@ -286,7 +322,8 @@ The helper prints what it is doing to standard error when `FC_HELPER_DEBUG=1` is
 | Path | What it is |
 |---|---|
 | `electron/main.ts` | Starts the app; shortcuts, menu-bar item, the list of things the page may ask for, and the rule that the model does one thing at a time |
-| `electron/OllamaClient.ts` | Talks to Ollama; holds the conversation; keeps requests in the shape that makes them fast |
+| `electron/OllamaClient.ts` | Talks to Ollama; holds the conversation; keeps requests in the shape that makes them fast; passes questions to Gemini when it is chosen |
+| `electron/Gemini.ts` | Asks Google's Gemini, with the key from the Keychain |
 | `electron/gather.ts` | Works out which notes go with a question |
 | `electron/NotesIndex.ts` | Reads the chosen vault folders, builds the search index, finds passages for a question |
 | `electron/Listener.ts` | Starts and stops the native helper and reads what it prints |
@@ -298,7 +335,7 @@ The helper prints what it is doing to standard error when `FC_HELPER_DEBUG=1` is
 | `electron/Practice.ts` | Practice mode: writes the questions, critiques answers, saves the session |
 | `electron/WindowHelper.ts` | Creates and positions the window |
 | `electron/preload.ts` | The bridge between the page and the main process |
-| `electron/config.ts` | Ollama address, default model, prompts, shortcuts |
+| `electron/config.ts` | Ollama and Google addresses, the Keychain name of the Gemini key, the default and Gemini models, prompts, shortcuts |
 | `native/helper/` | The Swift helper: sound capture, speech to text, text from images |
 | `src/App.tsx`, `src/Practice.tsx` | The page: bar, listening strip, panels, chat; the practice screen |
 | `scripts/` | `npm start`, the helper's build, the tests and the benchmark |
@@ -307,7 +344,7 @@ The helper prints what it is doing to standard error when `FC_HELPER_DEBUG=1` is
 
 This fork is modified from Prat011/free-cluely at commit `712ddb3`.
 
-- Removed Google Gemini and every cloud call; Ollama on localhost is the only provider.
+- Removed every cloud call made by default. Ollama on localhost is the default; Gemini can be chosen instead, with your own key.
 - Listening is new and local: upstream recorded the microphone and sent clips to Gemini. This hears the Mac's output and turns it into text on the Mac.
 - Screenshots now work on macOS; their text is read by macOS (upstream crashed in Ollama mode and wrote to a path that did not exist).
 - Answers come from your own notes, with the notes used listed under each answer.
