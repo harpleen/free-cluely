@@ -249,7 +249,9 @@ macOS asks for up to three permissions, each the first time it is needed:
 - **System Audio Recording**, at the first press of Listen. Listening starts by itself once you have clicked Allow.
 - **Screen Recording**, at the first screenshot. After allowing it, quit and reopen the app.
 
-**After every rebuild the permissions have to be given again.** The app is not signed with a developer certificate, so macOS treats each build as a different app. If macOS does not ask again, clear the old answers and it will:
+**The permissions last across rebuilds.** The build is signed with the Apple Development certificate in the login keychain (`"identity"` in `package.json` names it by the code at the end of its name), and macOS remembers each permission against the app's ID and that certificate, not against one build. Tested on macOS 26.6.2: a rebuilt and reinstalled app heard and answered a spoken question with no macOS question. Without that certificate, set `"identity"` back to `"-"`: the build is then signed ad hoc, macOS treats each build as a different app, and the permissions have to be given again after every rebuild.
+
+If macOS has old answers it no longer asks about, clear them and it will ask again:
 
 ```bash
 tccutil reset ScreenCapture local.free-cluely

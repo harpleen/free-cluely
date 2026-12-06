@@ -37,4 +37,4 @@ spawnSync(lsregister, ["-u", built])
 fs.rmSync(path.join(root, "release"), { recursive: true, force: true })
 
 console.log(`Installed ${installed}.`)
-console.log("It is a new build, so macOS asks for each permission again the first time it is needed (see README).")
+console.log("Signed with the same certificate as before, macOS keeps its permissions; signed ad hoc, it asks again (see README).")
