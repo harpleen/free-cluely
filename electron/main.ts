@@ -30,6 +30,7 @@ import { Practice } from "./Practice"
 import { clipLines, questionSpan } from "./questions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { Settings } from "./Settings"
+import { EDGES, stepTextSize, type Edge } from "./sizing"
 import { WindowHelper } from "./WindowHelper"
 
 // The search index lives in the project folder (git-ignored), found by
@@ -54,6 +55,12 @@ ollama.onNotice = (text) => toPage("chat:notice", text)
 const screenshots = new ScreenshotHelper()
 const notes = new NotesIndex(projectDir(".index", "index"), settings.vault)
 const windows = new WindowHelper()
+// The window opens at the size it was last left at, and remembers each
+// new size the user gives it.
+windows.setOpenSize(settings.windowSize)
+windows.onSizeChosen = (size) => {
+  settings.windowSize = size
+}
 
 // The files marked Pin and Voice in the Notes panel. What is read from them
 // for a question is worked out in gather.ts.
@@ -73,7 +80,6 @@ const practice = new Practice(
   settings.vault
 )
 let tray: Tray | null = null
-const WINDOW_WIDTH = 580 // wide enough for the bar with its Listen button
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const title = (file: string) => path.basename(file, path.extname(file))
@@ -898,12 +904,20 @@ function registerIpc(): void {
     else if (fs.existsSync(practice.getDir())) void shell.openPath(practice.getDir())
   })
 
-  ipcMain.handle("window:resize", (_event, size: unknown) => {
-    // The window has a fixed width and grows downwards with the chat.
-    const { height } = (size ?? {}) as { height?: unknown }
-    if (typeof height === "number" && height > 0 && height < 4000) {
-      windows.setWindowDimensions(WINDOW_WIDTH, height)
-    }
+  // An edge of the window being dragged (see WindowHelper.dragWindowEdge).
+  ipcMain.handle("window:edge", (_event, drag: unknown) => {
+    const { phase, edge, x, y } = (drag ?? {}) as { phase?: unknown; edge?: unknown; x?: unknown; y?: unknown }
+    if (phase !== "start" && phase !== "move" && phase !== "end") return
+    if (!EDGES.includes(edge as Edge)) return
+    if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return
+    windows.dragWindowEdge(phase, edge as Edge, x, y)
+  })
+
+  // Text size: the bar's control and the shortcuts.
+  ipcMain.handle("app:textSize", () => settings.textSize)
+  ipcMain.handle("app:stepTextSize", (_event, step: unknown) => {
+    if (step === 1 || step === -1) stepText(step)
+    return settings.textSize
   })
 
   // Listening to the call.
@@ -924,6 +938,13 @@ function registerIpc(): void {
   ipcMain.handle("app:quit", () => app.quit())
 }
 
+// Makes the text one size bigger (1) or smaller (-1), remembers it and
+// tells the page.
+function stepText(step: 1 | -1): void {
+  settings.textSize = stepTextSize(settings.textSize, step)
+  toPage("app:textSize", settings.textSize)
+}
+
 // A shortcut another program already holds for itself alone cannot be
 // taken: says which, so that it is not found out in a call. (A second copy
 // of this app is not such a program: macOS lets both have the keys.)
@@ -936,7 +957,9 @@ function registerShortcuts(): void {
       [SHORTCUTS.listen, () => toggleListening()],
       [SHORTCUTS.answerNow, () => answerNow()],
       [SHORTCUTS.resetChat, () => void resetChat()],
-      [SHORTCUTS.quit, () => app.quit()]
+      [SHORTCUTS.quit, () => app.quit()],
+      [SHORTCUTS.textBigger, () => stepText(1)],
+      [SHORTCUTS.textSmaller, () => stepText(-1)]
     ] as const
   )
     .filter(([keys, run]) => !globalShortcut.register(keys, run))
@@ -969,6 +992,9 @@ function createTray(): void {
       { label: "Listen to the call (on or off)", accelerator: SHORTCUTS.listen, click: () => toggleListening() },
       { label: "Answer what was just said", accelerator: SHORTCUTS.answerNow, click: () => answerNow() },
       { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => void resetChat() },
+      { type: "separator" },
+      { label: "Bigger text", accelerator: SHORTCUTS.textBigger, click: () => stepText(1) },
+      { label: "Smaller text", accelerator: SHORTCUTS.textSmaller, click: () => stepText(-1) },
       { type: "separator" },
       { label: "Quit", accelerator: SHORTCUTS.quit, click: () => app.quit() }
     ])
