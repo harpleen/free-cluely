@@ -92,7 +92,8 @@ export function fixedNotes(notes: NotesIndex, files: NoteFiles): FixedNotes {
       ? "The user's pinned notes:\n\n" +
         whole.map((p) => `--- ${title(p.file)} ---\n${withoutDrafts(p.text)}`).join("\n\n")
       : undefined,
-    any: notes.stats().chunks > 0
+    // A Voice or pinned file kept as text only (not searchable) still counts.
+    any: notes.stats().chunks > 0 || whole.length > 0 || style.length > 0
   }
 }
 

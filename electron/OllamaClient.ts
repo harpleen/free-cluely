@@ -731,12 +731,20 @@ export class OllamaClient {
       this.onNotice(`${why}, so ${model} on this Mac is answering instead.`),
     shown = true
   ): Promise<string> {
-    if (!isGemini(this.model) || kind === "check") {
+    // With no model running on this Mac (an 8 GB Mac runs without Ollama),
+    // Gemini writes the program instead: the check is still run here, and the
+    // question has already gone to Gemini.
+    const localCheck = kind === "check" && !(isGemini(this.model) && this.gemini && !(await this.isRunning()))
+    if (!isGemini(this.model) || localCheck) {
       return this.askOllama(messages, temperature, signal, onChunk, onCutShort, maxTokens)
     }
     // Not a case for the stand-in: a test runner that forgot to pass Gemini
     // would measure the model on this Mac under Gemini's name.
     if (!this.gemini) throw new Error("Gemini is not set up")
+    if (kind === "check") {
+      // Thinking counts towards Gemini's room, so it gets the answer's room.
+      return this.gemini.stream(this.model, messages, signal, onChunk, onCutShort, GEMINI_ANSWER_TOKENS, "low")
+    }
     let begun = false
     let why: string
     // A question asked in the chat gets the thinking set for its kind (see
@@ -768,6 +776,12 @@ export class OllamaClient {
       why = error.message
     }
     const model = this.standIn
+    // No model on this Mac to stand in (an 8 GB Mac runs without Ollama):
+    // said plainly, at once, rather than as an Ollama error.
+    if (!(await this.isRunning())) {
+      if (signal.aborted) throw new Error("Cancelled.")
+      throw new Error(`${why}. There is no model running on this Mac to answer instead, so ask again in a moment.`)
+    }
     let said = false
     const say = () => {
       if (said) return

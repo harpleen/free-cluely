@@ -205,6 +205,7 @@ function standIn(replies, { readBack } = {}) {
   const readBacks = []
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/api/version")) return new Response(JSON.stringify({ version: "0.0.0-test" }))
     if (String(url).endsWith("/api/show")) return new Response(JSON.stringify({ capabilities: ["completion", "thinking"] }))
     const body = JSON.parse(init.body)
     if (!body.stream) {

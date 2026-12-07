@@ -125,6 +125,41 @@ test("the pinned notes go without suggested lessons, and the voice file without 
   assert.equal(isExampleHeading("Voice > Examples"), true)
 })
 
+test("with no model on this Mac to index it (Ollama stopped), the voice file is still sent, and indexed again next time", async () => {
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), "fc-vault-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-index-"))
+  fs.mkdirSync(path.join(vault, "Career"))
+  fs.writeFileSync(path.join(vault, "Career/voice.md"), VOICE)
+  const real = globalThis.fetch
+  const asked = []
+  globalThis.fetch = async (url) => {
+    asked.push(String(url))
+    throw new TypeError("fetch failed") // nothing listening on Ollama's port
+  }
+  try {
+    const notes = new NotesIndex(dir, vault)
+    const first = await notes.reindex(["Career"])
+    assert.deepEqual(first.failedFiles, ["Career/voice.md"])
+    assert.ok(asked.some((url) => url.endsWith("/api/embed")))
+    const fixed = fixedNotes(notes, { pinned: [], voice: ["Career/voice.md"] })
+    assert.ok(fixed.voice?.includes("Keep to three short sentences."), "the voice file was not sent")
+    assert.ok(!fixed.voice.includes("cycle to Paris"), "the voice file's example answer was sent")
+    assert.equal(fixed.any, true)
+    assert.equal(notes.stats().chunks, 0) // kept as text, not searched
+    // Kept across a restart, and tried again at the next indexing.
+    const reopened = new NotesIndex(dir, vault)
+    assert.ok(fixedNotes(reopened, { pinned: [], voice: ["Career/voice.md"] }).voice?.includes("Keep to three short sentences."))
+    asked.length = 0
+    const second = await reopened.reindex(["Career"])
+    assert.deepEqual(second.failedFiles, ["Career/voice.md"])
+    assert.ok(asked.some((url) => url.endsWith("/api/embed")), "the file was not tried again")
+  } finally {
+    globalThis.fetch = real
+    fs.rmSync(vault, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("the rules say a lesson, view or goal is a fact, and the voice guide holds none", () => {
   assert.match(config.NOTES_PROMPT, /A lesson, a reflection, a principle, a way of working, a motive, a view, a goal or a ranking is a fact about the user/)
   assert.match(config.VOICE_INTRO, /Nothing in the guide is a fact about the user/)

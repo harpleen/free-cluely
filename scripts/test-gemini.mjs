@@ -115,6 +115,7 @@ function ollama(replies = [], { held = [] } = {}) {
   const real = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     if (!String(url).startsWith(config.OLLAMA_URL)) return real(url, init)
+    if (String(url).endsWith("/api/version")) return new Response(JSON.stringify({ version: "0.0.0-test" }))
     if (String(url).endsWith("/api/show")) return new Response(JSON.stringify({ capabilities: ["completion"] }))
     if (String(url).endsWith("/api/ps")) return new Response(JSON.stringify({ models: held.map((name) => ({ name })) }))
     const body = JSON.parse(init.body)
@@ -480,6 +481,64 @@ test("the program that checks a sum is written on this Mac, never by Gemini", { 
     ])
   } finally {
     done()
+  }
+})
+
+// Ollama stopped: nothing answers on its port.
+function noOllama() {
+  const real = globalThis.fetch
+  const tried = []
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith(config.OLLAMA_URL)) return real(url, init)
+    tried.push(String(url))
+    throw new TypeError("fetch failed")
+  }
+  return { tried, restore: () => (globalThis.fetch = real) }
+}
+
+test("with Ollama stopped, Gemini writes the program that checks a sum, and it still runs on this Mac", { timeout: 10000 }, async () => {
+  const calc = calculator()
+  const remote = await google([{ words: [WORKED] }, { words: PROGRAM }])
+  const down = noOllama()
+  const gemini = new Gemini({ readKey: async () => KEY, baseURL: remote.url })
+  const client = new OllamaClient("gemma4:12b", calc, gemini, "gemma4:12b")
+  client.setModel(MODEL)
+  try {
+    await say(client, SUM)
+    assert.equal(await client.check(SUM), config.CHECK_NOTE.replace("{answer}", "395"))
+    assert.deepEqual(calc.ran, ["print('ANSWER: 395')\n"])
+    assert.equal(remote.sent.length, 2)
+    const asked = remote.sent[1].body
+    assert.equal(asked.system_instruction, config.CHECK_PROMPT)
+    assert.equal(JSON.stringify(asked.input).includes(SUM), true)
+    assert.equal(JSON.stringify(asked.input).includes(WORKED), false) // the question only, not the answer
+    assert.equal(asked.generation_config.thinking_level, "low")
+    assert.ok(down.tried.every((url) => !url.endsWith("/api/chat")), "Ollama was asked to chat")
+  } finally {
+    client.cancel()
+    down.restore()
+    remote.close()
+  }
+})
+
+test("with Ollama stopped and Gemini failing, the app says so plainly and at once", { timeout: 10000 }, async () => {
+  const remote = await google([refused(500, "no")])
+  const down = noOllama()
+  const gemini = new Gemini({ readKey: async () => KEY, baseURL: remote.url })
+  const client = new OllamaClient("gemma4:12b", null, gemini, "gemma4:12b")
+  client.setModel(MODEL)
+  const notices = []
+  client.onNotice = (text) => notices.push(text)
+  try {
+    const started = Date.now()
+    await assert.rejects(say(client, "Hello?"), /returned an error \(500\)\. There is no model running on this Mac to answer instead, so ask again in a moment\./)
+    assert.ok(Date.now() - started < 5000)
+    assert.equal(notices.length, 0)
+    assert.ok(down.tried.every((url) => !url.endsWith("/api/chat")), "Ollama was asked to chat")
+  } finally {
+    client.cancel()
+    down.restore()
+    remote.close()
   }
 })
 

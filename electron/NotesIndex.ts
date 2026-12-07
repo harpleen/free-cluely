@@ -463,9 +463,10 @@ export class NotesIndex {
       let gaveUp = false
       for (const [file, stat] of todo) {
         onProgress(done, todo.length, file)
+        let pieces: { heading: string; text: string; scrap?: true }[] | null = null
         try {
           const text = await readText(path.join(this.vault, file))
-          const pieces = chunk(text, path.extname(file).toLowerCase() === ".md")
+          pieces = chunk(text, path.extname(file).toLowerCase() === ".md")
           const title = path.basename(file, path.extname(file))
           // Scraps are stored as they are; everything else gets a vector.
           const searched = pieces.filter((p) => !p.scrap)
@@ -488,6 +489,12 @@ export class NotesIndex {
           // index had of it, if it had one.
           const before = previous.files[file]
           if (before) target.files[file] = before
+          // One that was read but could not be given vectors (no model on
+          // this Mac to make them: an 8 GB Mac runs without Ollama) is kept
+          // as text only, so that a pinned or Voice file still goes with
+          // every question. Not searched; tried again at the next indexing
+          // (a time of 0 never matches the file's).
+          if (pieces) target.files[file] = { mtimeMs: 0, size: stat.size, chunks: pieces.map((p) => ({ heading: p.heading, text: p.text, vector: "", scrap: true })) }
           // If the first three files all fail, the cause is Ollama, not the
           // files: stop instead of failing hundreds the same way.
           if (failed.length === done + 1 && failed.length >= 3) {
