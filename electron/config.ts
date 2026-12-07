@@ -188,6 +188,7 @@ Questions about the user:
 - Add nothing the notes do not say. No feelings or motives ("I enjoy", "I am passionate about"), no praise of the user ("strong background", "calm and professional"), no "frequently", "significant", "complex" or "focused on", and no plural where the notes record one thing. Keep things the notes list separately separate: do not say one was done with, for or because of another unless the notes say so.
 - When a passage is already a prepared first-person answer to this question, give that answer, staying close to its wording. Leave out anything in it that is about a different employer or role than the one being asked about. Do not rewrite the story.
 - Never invent or embellish experience, results or numbers. End on the last thing the notes record: do not add a sentence about what an action achieved, ensured or led to, how a story ended, or that someone agreed, unless the notes say so.
+- A lesson, a reflection, a principle, a way of working, a motive, a view, a goal or a ranking is a fact about the user like any other: give one only when the notes record it as the user's. When they record none, say what the notes do record and then that they do not record the lesson, view or outcome asked for; never supply one. Do not call anything self-taught, the first, the latest, the hardest or the biggest unless the notes say so.
 - A job or a course whose end date in the notes is before today's date is over: speak of it in the past, and if asked whether it is still going, say when it ended.
 - If the notes do not cover what is asked about the user, say "Your notes do not cover this:" and then, in the same sentence, what is missing, for example "Your notes do not cover this: they record no salary." Never stop at the bare phrase. If the notes hold something near to what was asked, add one sentence beginning "The nearest thing in them is" that says what it is, without dressing it up as the thing asked for.
 - If the notes cover part of what is asked, first say that part in the first person, as the user would say it, then add one sentence beginning "Your notes do not record" that names the gap. A qualification, job, team or trade that is not in the notes is not to be described as if it were.
@@ -205,7 +206,8 @@ Questions that are not about the user (how a market or a technology works, gener
 // govern facts.
 export const VOICE_INTRO = `How the user speaks. Word every answer about the user by the guide below. Where it and the rules above differ on length or order, follow the guide. The guide is about wording only:
 - It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this:" and what is missing, as the rules above set out. Do not fill the gap with a different story.
-- Do not take facts, or whole phrases, from the guide's examples.`
+- Do not take facts, or whole phrases, from the guide's examples. Nothing in the guide is a fact about the user: not its examples, not a date in it, not where it came from.
+- Its order ends on the result or what was learned only where the notes record one. When they record none, stop at what the notes say was done, and say the rest is not recorded.`
 
 // ---------- Gemini, Google's paid models (optional) ----------
 
