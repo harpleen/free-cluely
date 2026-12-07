@@ -116,15 +116,6 @@ export class Listener {
     return this.hearing.recent()
   }
 
-  // Forgets what has been heard so far and carries on listening: after
-  // Reset the next question starts from nothing. Kept, the last words
-  // before Reset (a second voice starting an answer) were taken as the
-  // lead-up of the next question ("There are 8 of them. What is 12% of
-  // 350?", 6 Dec 2026).
-  forget(): void {
-    this.hearing.reset()
-  }
-
   start(): void {
     if (this.child) return
     const helper = this.helper()

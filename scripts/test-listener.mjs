@@ -114,35 +114,6 @@ test("with Auto off the question is kept for answer-now, not passed on", { timeo
   }
 })
 
-test("after Reset the words heard before it are not the lead-up of the next question", { timeout: 20000 }, async () => {
-  const { helper, listener } = listen(
-    [
-      { after: 50, line: { type: "ready" } },
-      { after: 50, line: { type: "final", text: "What is 7 times 8?" } },
-      { after: 10, line: { type: "pause" } },
-      { after: 50, line: { type: "final", text: "There are six of them in the box." } },
-      { after: 10, line: { type: "pause" } },
-      // Reset is pressed here (the test waits for the line above).
-      { after: 800, line: { type: "final", text: "What is 12% of 350?" } },
-      { after: 10, line: { type: "pause" } }
-    ],
-    false
-  )
-  try {
-    listener.start()
-    assert.ok(await until(() => listener.getState().heard.includes("six of them")))
-    listener.forget()
-    assert.equal(listener.getState().heard, "")
-    assert.equal(listener.getState().on, true)
-    assert.equal(listener.recent().text, "")
-    assert.ok(await until(() => listener.getState().heard.includes("350")))
-    assert.equal(listener.recent().text, "What is 12% of 350?")
-  } finally {
-    listener.stop()
-    helper.cleanup()
-  }
-})
-
 test("a line split across two writes is still read", { timeout: 20000 }, async () => {
   const whole = JSON.stringify({ type: "final", text: "How did you set the prices?" })
   const { helper, questions, listener } = listen([

@@ -386,38 +386,6 @@ test("a remark after the question travels with it", () => {
   )
 })
 
-test("a set-up of several sentences travels whole with the question", () => {
-  // Figures spread over the sentences before the question.
-  assert.equal(
-    closingQuestion("Wind is 20 pounds a unit. Solar is 30 pounds a unit. The mix is 60% wind. What is the average price?"),
-    "Wind is 20 pounds a unit. Solar is 30 pounds a unit. The mix is 60% wind. What is the average price?"
-  )
-  // No figures, but a story the question needs.
-  assert.equal(
-    closingQuestion(
-      "There are two boxes, one with a prize. You pick a box. I open the other box and show it is empty. What is the chance you picked the prize?"
-    ),
-    "There are two boxes, one with a prize. You pick a box. I open the other box and show it is empty. What is the chance you picked the prize?"
-  )
-  // A fragment with a question mark keeps the question before it.
-  assert.equal(
-    closingQuestion("How many piano tuners work in Leeds? Roughly? Give me a range."),
-    "How many piano tuners work in Leeds? Roughly? Give me a range."
-  )
-  // It stops at a remark that closes what came before, and at an earlier
-  // question that was asked and answered.
-  assert.equal(
-    closingQuestion("Great, thanks. Gas is 40 a unit. The plant is half efficient. What does the power cost?"),
-    "Gas is 40 a unit. The plant is half efficient. What does the power cost?"
-  )
-  assert.equal(
-    closingQuestion("Did you enjoy the course? I see you moved to Leeds. The office there has ten people. Would you move again?"),
-    "I see you moved to Leeds. The office there has ten people. Would you move again?"
-  )
-  // "So, coal is 30." has a figure: it is set-up, not a remark.
-  assert.equal(closingQuestion("So, coal is 30. The plant is 40% efficient. What is its fuel cost?"), "So, coal is 30. The plant is 40% efficient. What is its fuel cost?")
-})
-
 test("a long lead-up is dropped before the question is", () => {
   // Three questions in a row, each long: the earliest go first.
   const first = "Why did you choose that subject over the others you could have read at that particular university?"

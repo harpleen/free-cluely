@@ -196,27 +196,14 @@ export function sentences(text: string): string[] {
     .filter(Boolean)
 }
 
-// A short remark with no figure that closes what came before: "Thanks for
-// that.", "Great answer.", "OK, next one.", "How are you?". The set-up of
-// a question does not reach back past one. ("So, power is 85." has a
-// figure and is set-up.)
-function closesEarlier(sentence: string): boolean {
-  const core = stripLeadIn(sentence)
-  if (!/[a-z0-9]/i.test(core)) return true
-  if (SMALL_TALK.some((pattern) => pattern.test(core))) return true
-  return LEAD_IN.test(sentence.trim()) && words(sentence) <= 4 && figuresIn(sentence) === 0
-}
-
 // The question an utterance ends on, or null when it does not end on one.
 //
 // Three things travel with the question. A remark or two after it, since
 // an interviewer who says "Tell me about a time you failed. It can be
 // from work or from university." has stopped and is waiting. Earlier
-// questions asked in the same breath ("Why energy? And why us?"). And the
-// lead-up, because "You launched a division. What was hardest about it?"
-// cannot be answered from its second sentence alone, nor "A family has two
-// children. I tell you at least one is a boy. What is the probability both
-// are boys?" from its last two.
+// questions asked in the same breath ("Why energy? And why us?"). And one
+// sentence of lead-up, because "You launched a division. What was hardest
+// about it?" cannot be answered from its second sentence alone.
 //
 // Someone who asks and then keeps talking for more than a remark or two
 // is still talking, and gets null.
@@ -239,24 +226,9 @@ export function closingQuestion(utterance: string, maxWords = 80): string | null
   }
   if (at < 0) return null
 
-  // A sentence that ends on a question mark goes with the question after
-  // it, even when it is too short to be one by itself: "What is the value
-  // of the world's oil production in a year? In dollars? Give me a range."
-  const asking = (index: number) => looksLikeQuestion(all[index]) || /\?\s*["')\]]?$/.test(all[index])
   let start = at
-  while (start > 0 && asking(start - 1)) start--
-  // The set-up the question is built on, however many sentences it takes:
-  // "Power is 90 euros a megawatt-hour. Gas is 36. The plant is 50%
-  // efficient. What's the spark spread?" With only the sentence before
-  // the question kept, heard questions lost their opening figures and
-  // were answered without them (12 of 80 heard on 7 Dec 2026). It reaches
-  // back to an earlier question, or to a remark that closes what came
-  // before ("Thanks for that.", "Great, next one."), and never past the
-  // word limit below.
-  const top = start
-  while (start > 0 && !asking(start - 1) && !closesEarlier(all[start - 1])) start--
-  // As before, one sentence of lead-up whatever it is.
-  if (start === top && start > 0) start--
+  while (start > 0 && looksLikeQuestion(all[start - 1])) start--
+  if (start > 0) start--
   let picked = all.slice(start)
   // Too long: let the lead-up go first, but never the question itself.
   while (picked.length > all.length - at && words(picked.join(" ")) > maxWords) picked = picked.slice(1)
