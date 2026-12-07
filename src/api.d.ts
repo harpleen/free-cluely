@@ -88,8 +88,6 @@ export interface Shortcuts {
   answerNow: string
   resetChat: string
   quit: string
-  textBigger: string
-  textSmaller: string
 }
 
 type Unsubscribe = () => void
@@ -108,17 +106,7 @@ declare global {
       // Opens a folder picker. Resolves true when a new vault was chosen,
       // after which the app restarts.
       chooseVault: () => Promise<boolean>
-      // An edge of the window dragged: where the pointer is on the screen.
-      dragEdge: (drag: {
-        phase: "start" | "move" | "end"
-        edge: "left" | "right" | "bottom" | "bottom-left" | "bottom-right"
-        x: number
-        y: number
-      }) => Promise<void>
-      // Text size, as a percentage of the normal size.
-      getTextSize: () => Promise<number>
-      stepTextSize: (step: 1 | -1) => Promise<number>
-      onTextSize: (cb: (size: number) => void) => Unsubscribe
+      resizeWindow: (size: { width: number; height: number }) => Promise<void>
       getPractice: () => Promise<PracticeState>
       startPractice: (role: string) => Promise<string | null>
       answerPractice: (text: string) => Promise<string | null>

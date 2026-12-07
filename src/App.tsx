@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import { plainMaths } from "../electron/plainMaths"
 import type { ChatMessage, ListenState, ModelState, NotesState, Shortcuts, Source } from "./api"
@@ -25,43 +25,7 @@ function keys(shortcut: string | undefined): string {
 }
 
 const barButton =
-  "shrink-0 bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/80"
-
-// The window's edges, which can be dragged to resize it (the window has no
-// frame of its own). The top edge is the bar, which moves the window. Each
-// sits in the window's margin, outside every panel, so it covers no text.
-type Edge = "left" | "right" | "bottom" | "bottom-left" | "bottom-right"
-const EDGE_HANDLES: { edge: Edge; className: string }[] = [
-  { edge: "left", className: "left-0 top-10 bottom-2.5 w-1.5 cursor-ew-resize" },
-  { edge: "right", className: "right-0 top-10 bottom-2.5 w-1.5 cursor-ew-resize" },
-  { edge: "bottom", className: "left-2.5 right-2.5 bottom-0 h-1.5 cursor-ns-resize" },
-  { edge: "bottom-left", className: "left-0 bottom-0 w-2.5 h-2.5 cursor-nesw-resize" },
-  { edge: "bottom-right", className: "right-0 bottom-0 w-2.5 h-2.5 cursor-nwse-resize" }
-]
-
-function EdgeHandle({ edge, className }: { edge: Edge; className: string }) {
-  const drag = (phase: "start" | "move" | "end", e: React.PointerEvent<HTMLDivElement>) =>
-    window.api.dragEdge({ phase, edge, x: e.screenX, y: e.screenY })
-  return (
-    <div
-      data-edge={edge}
-      className={`fixed z-50 ${className}`}
-      onPointerDown={(e) => {
-        e.preventDefault()
-        e.currentTarget.setPointerCapture(e.pointerId)
-        drag("start", e)
-      }}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) drag("move", e)
-      }}
-      onPointerUp={(e) => {
-        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-        e.currentTarget.releasePointerCapture(e.pointerId)
-        drag("end", e)
-      }}
-    />
-  )
-}
+  "bg-white/10 hover:bg-white/20 transition-colors rounded-md px-2 py-1 text-[11px] leading-none text-white/80"
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -74,9 +38,8 @@ export default function App() {
   const [progress, setProgress] = useState("")
   const [practising, setPractising] = useState(false)
   const [listening, setListening] = useState<ListenState>()
-  // Text size, as a percentage of the normal size: everything under the bar.
-  const [textSize, setTextSize] = useState(100)
 
+  const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -99,7 +62,6 @@ export default function App() {
   useEffect(() => {
     window.api.getShortcuts().then(setShortcuts)
     window.api.getListening().then(setListening)
-    window.api.getTextSize().then(setTextSize)
     refreshModels()
     refreshNotes()
 
@@ -142,8 +104,7 @@ export default function App() {
         setProgress("")
         refreshNotes()
       }),
-      window.api.onListening(setListening),
-      window.api.onTextSize(setTextSize)
+      window.api.onListening(setListening)
     ]
     // Notices raised while the page was loading have been held back until
     // there was something here to show them.
@@ -151,11 +112,23 @@ export default function App() {
     return () => stop.forEach((off) => off())
   }, [])
 
-  // Keep the newest text in view while a reply streams in, and when the
-  // text size or the window changes.
+  // The window is frameless and sized to its content, so tell the main
+  // process whenever the content's height changes.
+  useEffect(() => {
+    const element = containerRef.current
+    if (!element) return
+    const report = () =>
+      window.api.resizeWindow({ width: element.scrollWidth, height: element.scrollHeight })
+    const observer = new ResizeObserver(report)
+    observer.observe(element)
+    report()
+    return () => observer.disconnect()
+  }, [])
+
+  // Keep the newest text in view while a reply streams in.
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [messages, textSize])
+  }, [messages])
 
   const send = () => {
     const text = input.trim()
@@ -174,45 +147,16 @@ export default function App() {
   }
 
   return (
-    // The window is the size the user gave it: the bar across the top, and
-    // under it everything else, at the chosen text size, with the chat
-    // taking the room that is left.
-    <div className="select-none px-2 pt-1 pb-2.5 h-screen flex flex-col">
-      {EDGE_HANDLES.map((handle) => (
-        <EdgeHandle key={handle.edge} {...handle} />
-      ))}
-
-      {/* Bar. It keeps its size whatever the text size, so its buttons always
-          fit; the two reminders give way first when the window is narrow. */}
-      <div className="shrink-0 text-xs text-white/90 liquid-glass-bar py-1 px-3 flex items-center gap-2 draggable-area">
-        <span className="text-[11px] leading-none whitespace-nowrap truncate min-w-0">
+    <div ref={containerRef} className="select-none px-2 py-1">
+      {/* Bar */}
+      <div className="text-xs text-white/90 liquid-glass-bar py-1 px-3 flex items-center gap-2 draggable-area">
+        <span className="text-[11px] leading-none whitespace-nowrap">
           Show/Hide <span className="text-white/60">{keys(shortcuts?.toggleWindow)}</span>
         </span>
-        <span className="text-[11px] leading-none whitespace-nowrap truncate min-w-0">
+        <span className="text-[11px] leading-none whitespace-nowrap">
           Screenshot <span className="text-white/60">{keys(shortcuts?.screenshot)}</span>
         </span>
         <span className="flex-1" />
-        <span className="shrink-0 flex items-center gap-0.5" data-control="text-size">
-          <button
-            className={barButton}
-            type="button"
-            title={`Smaller text (${keys(shortcuts?.textSmaller)})`}
-            onClick={() => window.api.stepTextSize(-1).then(setTextSize)}
-          >
-            A−
-          </button>
-          <span className="text-[10px] leading-none text-white/60 w-7 text-center tabular-nums" title="Text size">
-            {textSize}%
-          </span>
-          <button
-            className={barButton}
-            type="button"
-            title={`Bigger text (${keys(shortcuts?.textBigger)})`}
-            onClick={() => window.api.stepTextSize(1).then(setTextSize)}
-          >
-            A+
-          </button>
-        </span>
         <button
           className={`${barButton} whitespace-nowrap ${listening?.on ? "bg-red-500/70 hover:bg-red-500/80 text-white" : ""}`}
           type="button"
@@ -252,15 +196,6 @@ export default function App() {
         </button>
       </div>
 
-      {/* Everything under the bar, at the chosen text size. It scrolls as a
-          whole only when open panels leave the chat too little room. (Its
-          overflow is set here, not by class, so that the chat list stays the
-          first scrolling list in the page, as the overnight runner finds it.) */}
-      <div
-        data-zoom={textSize}
-        className="flex-1 min-h-0 flex flex-col"
-        style={{ zoom: textSize / 100, overflowY: "auto", overflowX: "hidden" }}
-      >
       {/* Listening: the last words heard, and how questions get answered */}
       {listening && (listening.on || listening.starting || listening.error) && (
         <div className="mt-2 px-3 py-2 liquid-glass chat-container text-xs text-gray-800">
@@ -526,11 +461,10 @@ export default function App() {
       {practising && <Practice />}
 
       {/* Chat */}
-      <div className={`mt-2 liquid-glass chat-container p-3 flex-col flex-1 ${practising ? "hidden" : "flex"}`}>
+      <div className={`mt-2 liquid-glass chat-container p-3 flex-col ${practising ? "hidden" : "flex"}`}>
         <div
           ref={listRef}
-          data-chat-list
-          className="flex-1 min-h-[64px] overflow-y-auto mb-2 p-2 rounded-lg bg-white/10 glass-content border border-white/20 select-text"
+          className="overflow-y-auto mb-2 p-2 rounded-lg bg-white/10 max-h-96 min-h-[96px] glass-content border border-white/20 select-text"
         >
           {messages.length === 0 ? (
             <div className="text-xs text-gray-700 text-center mt-6">
@@ -611,7 +545,7 @@ export default function App() {
           )}
         </div>
         <form
-          className="shrink-0 flex gap-2 items-center glass-content"
+          className="flex gap-2 items-center glass-content"
           onSubmit={(e) => {
             e.preventDefault()
             send()
@@ -633,7 +567,6 @@ export default function App() {
             Send
           </button>
         </form>
-      </div>
       </div>
     </div>
   )

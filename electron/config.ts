@@ -361,7 +361,5 @@ export const SHORTCUTS = {
   listen: "Control+Alt+L",
   answerNow: "Control+Alt+A",
   resetChat: "Control+Alt+R",
-  quit: "Control+Alt+Q",
-  textBigger: "Control+Alt+=",
-  textSmaller: "Control+Alt+-"
+  quit: "Control+Alt+Q"
 } as const

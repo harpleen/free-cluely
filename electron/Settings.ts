@@ -2,7 +2,6 @@ import { app } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import { DEFAULT_FOLDERS, DEFAULT_MODEL, DEFAULT_VAULT_DIR } from "./config"
-import { DEFAULT_TEXT_SIZE, savedSize, textSize, type Size } from "./sizing"
 
 interface SettingsData {
   model: string
@@ -23,10 +22,6 @@ interface SettingsData {
   // While listening to a call: answer each question as soon as it has
   // been asked, without waiting for the "answer now" shortcut.
   listenAuto: boolean
-  // Text size, as a percentage of the normal size (one of sizing.ts's).
-  textSize: number
-  // The window's size as last left, or null for the default.
-  windowSize: Size | null
 }
 
 const isStringList = (value: unknown): value is string[] =>
@@ -44,9 +39,7 @@ export class Settings {
     skip: [],
     pinned: [],
     voice: [],
-    listenAuto: true,
-    textSize: DEFAULT_TEXT_SIZE,
-    windowSize: null
+    listenAuto: true
   }
 
   constructor() {
@@ -60,8 +53,6 @@ export class Settings {
       if (isStringList(saved.pinned)) this.data.pinned = saved.pinned
       if (isStringList(saved.voice)) this.data.voice = saved.voice
       if (typeof saved.listenAuto === "boolean") this.data.listenAuto = saved.listenAuto
-      if (saved.textSize !== undefined) this.data.textSize = textSize(saved.textSize)
-      this.data.windowSize = savedSize(saved.windowSize)
     } catch {
       // No settings file yet: keep the defaults.
     }
@@ -88,25 +79,6 @@ export class Settings {
   }
   set listenAuto(on: boolean) {
     this.data.listenAuto = on
-    this.save()
-  }
-
-  get textSize(): number {
-    return this.data.textSize
-  }
-  set textSize(size: number) {
-    this.data.textSize = textSize(size)
-    this.save()
-  }
-
-  get windowSize(): Size | null {
-    return this.data.windowSize ? { ...this.data.windowSize } : null
-  }
-  set windowSize(size: Size | null) {
-    const next = savedSize(size)
-    const now = this.data.windowSize
-    if (next && now && next.width === now.width && next.height === now.height) return
-    this.data.windowSize = next
     this.save()
   }
 

@@ -26,11 +26,8 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("notes:setFile", change),
   reindexNotes: (full: boolean) => ipcRenderer.invoke("notes:reindex", full),
   chooseVault: () => ipcRenderer.invoke("notes:chooseVault"),
-  dragEdge: (drag: { phase: "start" | "move" | "end"; edge: string; x: number; y: number }) =>
-    ipcRenderer.invoke("window:edge", drag),
-  getTextSize: () => ipcRenderer.invoke("app:textSize"),
-  stepTextSize: (step: 1 | -1) => ipcRenderer.invoke("app:stepTextSize", step),
-  onTextSize: (cb: (size: unknown) => void) => listen("app:textSize", cb),
+  resizeWindow: (size: { width: number; height: number }) =>
+    ipcRenderer.invoke("window:resize", size),
   getPractice: () => ipcRenderer.invoke("practice:state"),
   startPractice: (role: string) => ipcRenderer.invoke("practice:start", role),
   answerPractice: (text: string) => ipcRenderer.invoke("practice:answer", text),

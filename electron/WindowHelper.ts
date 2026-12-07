@@ -2,7 +2,6 @@ import { BrowserWindow, screen } from "electron"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { DEV_URL } from "./config"
-import { DEFAULT_WINDOW, dragEdge, fitSize, MIN_WINDOW, type Bounds, type Edge, type Size } from "./sizing"
 
 // In development the page comes from the Vite server that scripts/dev.mjs
 // started; in a built app it is the local file.
@@ -15,53 +14,45 @@ export class WindowHelper {
   private windowPosition: { x: number; y: number } | null = null
   private windowSize: { width: number; height: number } | null = null
 
-  // Called with the window's size whenever the user has finished changing
-  // it, so that it can be remembered.
-  public onSizeChosen: (size: Size) => void = () => {}
+  public setWindowDimensions(width: number, height: number): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
 
-  // The size the window opens at: the one last left, kept on the screen.
-  private openSize: Size = { ...DEFAULT_WINDOW }
-  public setOpenSize(size: Size | null): void {
-    this.openSize = size ? { ...size } : { ...DEFAULT_WINDOW }
-  }
+    const [currentX, currentY] = this.mainWindow.getPosition()
 
-  // Dragging an edge. The page reports where the pointer is, in screen
-  // coordinates, from the moment it is pressed on an edge until it is let
-  // go; the window follows from where it was when the drag began. (The
-  // window has no frame of its own to drag, so the page draws the edges.)
-  private drag: { edge: Edge; start: Bounds; x: number; y: number } | null = null
+    // The display the window is on, which need not be the main one: the
+    // overlay can be kept on a second display that is not shared in a call.
+    const area = screen.getDisplayMatching(this.mainWindow.getBounds()).workArea
 
-  public dragWindowEdge(phase: "start" | "move" | "end", edge: Edge, x: number, y: number): void {
-    const window = this.mainWindow
-    if (!window || window.isDestroyed()) return
-    if (phase === "start") {
-      this.drag = { edge, start: window.getBounds(), x, y }
-      return
-    }
-    if (!this.drag) return
-    const { start } = this.drag
-    const area = screen.getDisplayMatching(start).workArea
-    const next = dragEdge(start, this.drag.edge, x - this.drag.x, y - this.drag.y, area)
-    window.setBounds(next)
-    this.windowPosition = { x: next.x, y: next.y }
-    this.windowSize = { width: next.width, height: next.height }
-    if (phase === "end") {
-      this.drag = null
-      this.onSizeChosen(this.windowSize)
-    }
+    // Never wider than half that display
+    const maxAllowedWidth = Math.floor(area.width * 0.5)
+
+    const newWidth = Math.min(width + 32, maxAllowedWidth)
+    const newHeight = Math.ceil(height)
+
+    // Keep the window's left and right edges on that display
+    const newX = Math.min(Math.max(currentX, area.x), area.x + area.width - newWidth)
+
+    // Update window bounds
+    this.mainWindow.setBounds({
+      x: newX,
+      y: currentY,
+      width: newWidth,
+      height: newHeight
+    })
+
+    // Update internal state
+    this.windowPosition = { x: newX, y: currentY }
+    this.windowSize = { width: newWidth, height: newHeight }
   }
 
   public createWindow(): void {
     if (this.mainWindow !== null) return
 
-    // The size last left, made to fit the main display (the window opens
-    // in its middle), which may be smaller than the one it was left on.
-    const size = fitSize(this.openSize, screen.getPrimaryDisplay().workAreaSize)
     const windowSettings: Electron.BrowserWindowConstructorOptions = {
-      width: size.width,
-      height: size.height,
-      minWidth: MIN_WINDOW.width,
-      minHeight: MIN_WINDOW.height,
+      width: 400,
+      height: 600,
+      minWidth: 300,
+      minHeight: 200,
       webPreferences: {
         // The page gets no Node access and runs in Chromium's sandbox. It can
         // reach the main process only through the functions in preload.ts.
@@ -174,15 +165,6 @@ export class WindowHelper {
       if (this.mainWindow) {
         const bounds = this.mainWindow.getBounds()
         this.windowSize = { width: bounds.width, height: bounds.height }
-      }
-    })
-
-    // Resized by macOS itself (its own window edges, where it offers them):
-    // remembered once the resizing is over.
-    this.mainWindow.on("resized", () => {
-      if (this.mainWindow && !this.drag) {
-        const [width, height] = this.mainWindow.getSize()
-        this.onSizeChosen({ width, height })
       }
     })
 
