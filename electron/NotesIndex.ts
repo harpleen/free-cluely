@@ -557,13 +557,8 @@ export class NotesIndex {
   // short would be answered from as though it were complete, and the part
   // cut off could not be found by search either, since pinned files are
   // left out of it. A file that does not fit stays in the search instead
-  // (see tooLong). `leaveOut` names sections, by their heading path, that
-  // are never sent (a voice file's worked examples: see gather.ts).
-  pinnedText(
-    pinned: string[],
-    maxChars = PINNED_MAX_CHARS,
-    leaveOut?: (heading: string) => boolean
-  ): { file: string; text: string }[] {
+  // (see tooLong).
+  pinnedText(pinned: string[], maxChars = PINNED_MAX_CHARS): { file: string; text: string }[] {
     const out: { file: string; text: string }[] = []
     let room = maxChars
     for (const file of pinned) {
@@ -573,10 +568,7 @@ export class NotesIndex {
       // its text: said once, not twice.
       const said = (c: StoredChunk) =>
         !c.heading ? c.text : c.text === c.heading.split(" > ").pop() ? c.heading : `${c.heading}\n${c.text}`
-      const text = entry.chunks
-        .filter((c) => !leaveOut?.(c.heading))
-        .map(said)
-        .join("\n\n")
+      const text = entry.chunks.map(said).join("\n\n")
       if (text.length > room) continue
       room -= text.length
       out.push({ file, text })
@@ -586,8 +578,8 @@ export class NotesIndex {
 
   // The pinned files that are indexed but did not fit within `maxChars`
   // alongside the ones before them.
-  tooLong(pinned: string[], maxChars = PINNED_MAX_CHARS, leaveOut?: (heading: string) => boolean): string[] {
-    const sent = new Set(this.pinnedText(pinned, maxChars, leaveOut).map((p) => p.file))
+  tooLong(pinned: string[], maxChars = PINNED_MAX_CHARS): string[] {
+    const sent = new Set(this.pinnedText(pinned, maxChars).map((p) => p.file))
     return pinned.filter((file) => this.data.files[file] && !sent.has(file))
   }
 

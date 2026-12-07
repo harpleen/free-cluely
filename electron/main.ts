@@ -281,7 +281,7 @@ function tellLeftOut(): void {
   for (const file of out.voice) {
     toPage(
       "chat:notice",
-      `"${title(file)}" is marked Voice but is longer than ${VOICE_MAX_CHARS.toLocaleString("en-GB")} characters, so it is not being used. A voice note works best at around a dozen rules. A section headed as an example is never sent, so its facts cannot be taken for yours.`
+      `"${title(file)}" is marked Voice but is longer than ${VOICE_MAX_CHARS.toLocaleString("en-GB")} characters, so it is not being used. A voice note works best at around a dozen rules and one example.`
     )
   }
 }
