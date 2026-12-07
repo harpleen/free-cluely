@@ -608,6 +608,8 @@ async function screenshotAndAsk(asPicture = false): Promise<void> {
 async function resetChat(): Promise<void> {
   await stopEverything()
   ollama.reset()
+  // What was heard before Reset is not the lead-up of the next question.
+  listener.forget()
   // Costs nothing when the model still holds the fixed notes, and puts
   // them back when it does not.
   warmModel()
