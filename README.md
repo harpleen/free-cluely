@@ -132,7 +132,9 @@ The Models button can also offer Gemini 3.5 Flash-Lite, one of Google's models, 
 
 Each request asks Google not to keep the conversation (`store: false`). Check Google's terms for the Gemini API, which treat free and paid use differently, for how long it keeps what is sent and whether it may use it.
 
-**When Gemini cannot answer** (no key, no network, a spending limit, an error, an empty reply, or no words of an answer within 4 seconds), the model on this Mac answers instead and a note says why (in practice mode, in the practice panel and the saved session). A request given up after 4 seconds may still be charged. If Gemini stops part-way through an answer in the chat, what it had written stays, with the reason under it, and you ask again; in practice mode the half-written critique is dropped and your answer stays in its box, to send again.
+**How much it thinks.** Flash-Lite thinks a little ("low") before sums, puzzles and questions about you, and more ("medium") before estimates and other questions such as definitions. On the 265-question practice test of 7 December this got more right than its least thinking on probability, worked steps, energy definitions and answers about you, and put first words up about 2.8 s after the question (median; 0.7 s with the least thinking).
+
+**When Gemini cannot answer** (no key, no network, a spending limit, an error, an empty reply, or no words of an answer within 12 seconds), the model on this Mac answers instead and a note says why (in practice mode, in the practice panel and the saved session). A request given up after 12 seconds may still be charged. If Gemini stops part-way through an answer in the chat, what it had written stays, with the reason under it, and you ask again; in practice mode the half-written critique is dropped and your answer stays in its box, to send again.
 
 **Setting it up.**
 

@@ -18,8 +18,10 @@ import {
   GEMINI_KEY_SERVICE,
   GEMINI_MODELS,
   GEMINI_URL,
-  type GeminiModel
+  type GeminiModel,
+  type ThinkingLevel
 } from "./config"
+import { thinkingKind } from "./questions"
 
 export interface GeminiMessage {
   role: "system" | "user" | "assistant"
@@ -139,18 +141,25 @@ export class Gemini {
     return found
   }
 
+  // The thinking level for a question asked in the chat: the model's level
+  // for that kind of question (byQuestion), or its usual one.
+  thinkingFor(model: string, question: string): ThinkingLevel {
+    const spec = this.settings(model)
+    return spec.byQuestion?.[thinkingKind(question)] ?? spec.thinking
+  }
+
   // The request for a conversation laid out as the local model takes it:
   // the system prompt first, then the turns. Nothing is stored at Google
   // (store: false). No temperature: Google advises leaving Gemini 3 models
   // at their default, and the trial was measured without one.
-  request(model: string, messages: GeminiMessage[], maxTokens: number): Record<string, unknown> {
+  request(model: string, messages: GeminiMessage[], maxTokens: number, thinking?: ThinkingLevel): Record<string, unknown> {
     const spec = this.settings(model)
     const system = messages[0]?.role === "system" ? messages[0].content : ""
     return {
       model,
       ...(system ? { system_instruction: system } : {}),
       input: messages.filter((m) => m.role !== "system").map(step),
-      generation_config: { thinking_level: spec.thinking, thinking_summaries: "none", max_output_tokens: maxTokens },
+      generation_config: { thinking_level: thinking ?? spec.thinking, thinking_summaries: "none", max_output_tokens: maxTokens },
       store: false,
       stream: true
     }
@@ -165,10 +174,11 @@ export class Gemini {
     signal: AbortSignal,
     onChunk: (piece: string) => void,
     onCutShort: () => void,
-    maxTokens: number
+    maxTokens: number,
+    thinking?: ThinkingLevel
   ): Promise<string> {
     const key = await this.theKey()
-    const body = JSON.stringify(this.request(model, messages, maxTokens))
+    const body = JSON.stringify(this.request(model, messages, maxTokens, thinking))
     const quiet = new AbortController()
     const within = (ms: number) => setTimeout(() => quiet.abort(), ms)
     // Until the first words, the clock is the first-words one; after them,

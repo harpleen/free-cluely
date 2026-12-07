@@ -20,6 +20,7 @@ const {
   questionSpan,
   seemsUnfinished,
   sentences,
+  thinkingKind,
   wantsCheck
 } = require(path.join(root, "dist-electron/questions.js"))
 
@@ -480,4 +481,16 @@ test("screen text is cut to fit, around the question when there is one", () => {
   assert.ok(!around.includes(lines[0]))
   // A place past the end is treated as no place at all.
   assert.equal(clipLines(lines, 400, 99)[0], lines[0])
+})
+
+test("each kind of question is told apart for the thinking Gemini is given", () => {
+  // Made-up questions, none from a test bank.
+  assert.equal(thinkingKind("Roughly how many petrol stations are there in France? Give me a range."), "estimate")
+  assert.equal(thinkingKind("How many tonnes of coffee does Germany drink in a year?"), "estimate")
+  assert.equal(thinkingKind("What is 18% of 450?"), "sum")
+  assert.equal(thinkingKind("A bag has 4 red and 6 blue balls. What is the probability of drawing two red without replacement?"), "sum")
+  assert.equal(thinkingKind("Tell me about a time you disagreed with your manager."), "person")
+  assert.equal(thinkingKind("Why do you want to work on a trading desk?"), "person")
+  assert.equal(thinkingKind("What is a capacity market?"), "other")
+  assert.equal(thinkingKind("Explain the difference between a forward and a future."), "other")
 })

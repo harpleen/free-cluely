@@ -21,6 +21,7 @@ import {
   OPENING,
   SYSTEM_PROMPT,
   GEMINI_ANSWER_TOKENS,
+  type ThinkingLevel,
   VOICE_INTRO
 } from "./config"
 import { type Gemini, GeminiError, isGemini } from "./Gemini"
@@ -738,6 +739,15 @@ export class OllamaClient {
     if (!this.gemini) throw new Error("Gemini is not set up")
     let begun = false
     let why: string
+    // A question asked in the chat gets the thinking set for its kind (see
+    // byQuestion in config.ts): the words after "Question: " in the last turn,
+    // past any notes or screen text that go before them.
+    let thinking: ThinkingLevel | undefined
+    if (kind === "chat") {
+      const last = [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
+      const at = last.lastIndexOf("\n\nQuestion: ")
+      thinking = this.gemini.thinkingFor(this.model, at < 0 ? last : last.slice(at + "\n\nQuestion: ".length))
+    }
     try {
       // Gemini has its own room for an answer: any thinking counts towards it.
       return await this.gemini.stream(
@@ -749,7 +759,8 @@ export class OllamaClient {
           onChunk(piece)
         },
         onCutShort,
-        GEMINI_ANSWER_TOKENS
+        GEMINI_ANSWER_TOKENS,
+        thinking
       )
     } catch (error) {
       if (!(error instanceof GeminiError)) throw error // stopped, for one

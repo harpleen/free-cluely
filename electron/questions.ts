@@ -7,7 +7,7 @@
 // without one are deliberately narrow, because a statement mistaken for a
 // question starts an answer nobody asked for.
 
-import { PERSONAL_QUESTION } from "./config"
+import { PERSONAL_QUESTION, type QuestionKind } from "./config"
 
 // Words an interviewer puts in front of a question without changing it:
 // "So, ...", "Great, thanks. And ...", "OK, next, ...", "Hi, ...".
@@ -332,6 +332,22 @@ export function wantsCheck(text: string): boolean {
   // work from, so only figures in digits count.
   const figures = figuresIn(text, PERSONAL_QUESTION.test(text) ? IN_DIGITS : NUMBER)
   return figures >= 2 || (figures === 1 && MATHS.test(text)) || FIGURELESS(text)
+}
+
+// A request for an estimate built up from assumptions: a range, a rough
+// figure, a ballpark, or "how many ... in a year / in Britain".
+const ESTIMATE =
+  /\b(?:estimate|ballpark|order of magnitude|back[- ]of[- ](?:the[- ])?envelope|(?:give|gimme)(?: me| us)? a range|a range(?:,| is fine| please|\.|\?|$)|roughly how (?:many|much|big|long)|about how (?:many|much|big|long)|how (?:many|much)\b[^.?!]*\b(?:in a (?:year|day|week)|a year|per year|each year|every year|in (?:the world|britain|the uk|london|europe))\b)/i
+
+// What kind of question it is, for the thinking a Gemini model is given (see
+// byQuestion in config.ts): an estimate; a sum or puzzle with figures to
+// work from (wantsCheck); one about the person (as the notes search takes
+// it); or anything else, such as a definition or an explanation.
+export function thinkingKind(text: string): QuestionKind {
+  if (ESTIMATE.test(text)) return "estimate"
+  if (wantsCheck(text)) return "sum"
+  if (PERSONAL_QUESTION.test(text) || asksAboutPerson(text)) return "person"
+  return "other"
 }
 
 // A question that only makes sense after the one before it ("And with three

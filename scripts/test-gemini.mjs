@@ -187,12 +187,29 @@ test("Gemini is asked in the shape the Interactions API takes, and nothing goes 
         { type: "model_output", content: [{ type: "text", text: config.OPENING.assistant }] },
         { type: "user_input", content: [{ type: "text", text: "What is two plus two?" }] }
       ],
-      generation_config: { thinking_level: "minimal", thinking_summaries: "none", max_output_tokens: config.GEMINI_ANSWER_TOKENS },
+      generation_config: { thinking_level: "low", thinking_summaries: "none", max_output_tokens: config.GEMINI_ANSWER_TOKENS }, // a sum: see byQuestion
       store: false,
       stream: true
     })
     assert.equal(here.sent.length, 0)
     assert.deepEqual(usage, [{ model: MODEL, input: 5600, cached: 0, output: 40, thought: 0, status: "completed" }])
+  } finally {
+    done()
+  }
+})
+
+test("a definition or an estimate is given more thinking than a sum", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["A market."] }, { words: ["About 15,000."] }, { words: ["81."] }] })
+  try {
+    await say(client, "What is a capacity market?")
+    client.cancel()
+    await say(client, "Roughly how many petrol stations are there in France? Give me a range.")
+    client.cancel()
+    await say(client, "What is 18% of 450?")
+    const levels = remote.sent.map((r) => r.body.generation_config.thinking_level)
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.deepEqual(levels, [spec.byQuestion.other, spec.byQuestion.estimate, spec.byQuestion.sum])
+    assert.deepEqual(levels, ["medium", "medium", "low"])
   } finally {
     done()
   }

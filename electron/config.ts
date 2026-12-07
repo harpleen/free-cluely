@@ -219,19 +219,33 @@ export const GEMINI_URL = "https://generativelanguage.googleapis.com"
 // (saved there for the trial of 5 December 2026).
 export const GEMINI_KEY_SERVICE = "gemini-trial"
 
+export type ThinkingLevel = "minimal" | "low" | "medium" | "high"
+// The kinds of question that may be given their own thinking level: see
+// thinkingKind in questions.ts.
+export type QuestionKind = "estimate" | "sum" | "person" | "other"
+
 export interface GeminiModel {
   label: string
-  thinking: "minimal" | "low" | "medium" | "high"
+  thinking: ThinkingLevel
+  // A level for some kinds of question asked in the chat; `thinking` for
+  // the rest, and for everything else the app asks (practice, checks).
+  byQuestion?: Partial<Record<QuestionKind, ThinkingLevel>>
 }
 
-// The Gemini models offered under Models once a key is saved. Flash-Lite
-// with its least thinking is the one set-up of eleven that put its first
-// words up within 2 s on the tuning questions (5 Dec 2026); it then had a
-// right answer finished within 2 s on 97 of the 115 kept-back maths
-// questions, and no answer marked wrong on the 25 questions answered from
-// the CV and story bank (6 Dec). Only the model chosen is ever asked.
+// The Gemini models offered under Models once a key is saved. Only the model
+// chosen is ever asked.
+// Flash-Lite: on the 265 practice-test questions (7 Dec 2026) "low" thinking
+// beat the least ("minimal") on probability, worked steps and answers about
+// the user, and "medium" did better again on energy definitions and
+// estimates, but put first words up 3.5 s after the question (median), too
+// slow for every question. So sums, puzzles and questions about the user get
+// low, and estimates and other questions (definitions, explanations) medium.
 export const GEMINI_MODELS: Record<string, GeminiModel> = {
-  "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash-Lite", thinking: "minimal" }
+  "gemini-3.5-flash-lite": {
+    label: "Gemini 3.5 Flash-Lite",
+    thinking: "low",
+    byQuestion: { sum: "low", person: "low", estimate: "medium", other: "medium" }
+  }
 }
 
 // Room for an answer, any private thinking included. Its answers in the
@@ -242,9 +256,10 @@ export const GEMINI_ANSWER_TOKENS = 4000
 // model answers instead, and then the longest gap allowed between parts
 // before the answer is reported as stopped part-way (or, for a reply not
 // shown as it arrives, such as practice questions, given to the model on
-// this Mac instead). In the trial its first
-// words came within 1.6 s on 159 of 160 questions; the other took 20.6 s.
-export const GEMINI_FIRST_WORDS_MS = 4000
+// this Mac instead). With thinking, first words take longer: on the 7 Dec
+// practice test 99 in 100 came within 5.3 s at "low" and 6.7 s at "medium",
+// and the slowest at "medium" after 8.3 s.
+export const GEMINI_FIRST_WORDS_MS = 12000
 export const GEMINI_IDLE_MS = 20000
 
 // ---------- practice mode ----------
