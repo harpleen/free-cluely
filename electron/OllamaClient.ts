@@ -606,6 +606,7 @@ export class OllamaClient {
         () => onChunk("\n\n*(Cut short: the answer ran too long.)*"),
         THINK_HARDER.maxTokens,
         THINK_HARDER.thinking,
+        undefined, // asked as itself
         THINK_HARDER.firstWordsMs
       )
       // Reset while it was answering leaves nothing to replace.
@@ -800,10 +801,15 @@ export class OllamaClient {
     // byQuestion in config.ts): the words after "Question: " in the last turn,
     // past any notes or screen text that go before them.
     let thinking: ThinkingLevel | undefined
+    // ... and is asked of the model set for its kind (modelByQuestion), if any.
+    let askAs: string | undefined
     if (kind === "chat") {
       const last = [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
       const at = last.lastIndexOf("\n\nQuestion: ")
-      thinking = this.gemini.thinkingFor(this.model, at < 0 ? last : last.slice(at + "\n\nQuestion: ".length))
+      const question = at < 0 ? last : last.slice(at + "\n\nQuestion: ".length)
+      thinking = this.gemini.thinkingFor(this.model, question)
+      const routed = this.gemini.modelFor(this.model, question)
+      if (routed !== this.model) askAs = routed
     }
     try {
       // Gemini has its own room for an answer: any thinking counts towards it.
@@ -817,7 +823,8 @@ export class OllamaClient {
         },
         onCutShort,
         GEMINI_ANSWER_TOKENS,
-        thinking
+        thinking,
+        askAs
       )
     } catch (error) {
       if (!(error instanceof GeminiError)) throw error // stopped, for one

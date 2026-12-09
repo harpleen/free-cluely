@@ -152,15 +152,21 @@ export class Gemini {
     return spec.byQuestion?.[thinkingKind(question)] ?? spec.thinking
   }
 
+  // The model actually asked for a question asked in the chat: another one
+  // set for that kind of question (modelByQuestion), or the chosen one.
+  modelFor(model: string, question: string): string {
+    return this.settings(model).modelByQuestion?.[thinkingKind(question)] ?? model
+  }
+
   // The request for a conversation laid out as the local model takes it:
   // the system prompt first, then the turns. Nothing is stored at Google
   // (store: false). No temperature: Google advises leaving Gemini 3 models
   // at their default, and the trial was measured without one.
-  request(model: string, messages: GeminiMessage[], maxTokens: number, thinking?: ThinkingLevel): Record<string, unknown> {
+  request(model: string, messages: GeminiMessage[], maxTokens: number, thinking?: ThinkingLevel, askAs?: string): Record<string, unknown> {
     const spec = this.settings(model)
     const system = messages[0]?.role === "system" ? messages[0].content : ""
     return {
-      model,
+      model: askAs ?? model,
       ...(system ? { system_instruction: system } : {}),
       input: messages.filter((m) => m.role !== "system").map(step),
       generation_config: { thinking_level: thinking ?? spec.thinking, thinking_summaries: "none", max_output_tokens: maxTokens },
@@ -180,16 +186,17 @@ export class Gemini {
     onCutShort: () => void,
     maxTokens: number,
     thinking?: ThinkingLevel,
+    askAs?: string,
     firstWordsMs?: number // "Think harder" waits longer for first words
   ): Promise<string> {
     const key = await this.theKey()
-    const body = JSON.stringify(this.request(model, messages, maxTokens, thinking))
+    const body = JSON.stringify(this.request(model, messages, maxTokens, thinking, askAs))
     const quiet = new AbortController()
     const within = (ms: number) => setTimeout(() => quiet.abort(), ms)
     // Until the first words, the clock is the first-words one; after them,
     // the gap allowed between parts.
     let timer = within(firstWordsMs ?? this.options.firstWordsMs ?? GEMINI_FIRST_WORDS_MS)
-    const usage: GeminiUsage = { model, input: 0, cached: 0, output: 0, thought: 0, status: null }
+    const usage: GeminiUsage = { model: askAs ?? model, input: 0, cached: 0, output: 0, thought: 0, status: null }
     let reply = ""
     let lastText: number | null = null
     let begun = false

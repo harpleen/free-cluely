@@ -232,6 +232,9 @@ export interface GeminiModel {
   // A level for some kinds of question asked in the chat; `thinking` for
   // the rest, and for everything else the app asks (practice, checks).
   byQuestion?: Partial<Record<QuestionKind, ThinkingLevel>>
+  // Another Gemini model asked instead for some kinds of question asked in
+  // the chat (at the thinking level byQuestion gives that kind).
+  modelByQuestion?: Partial<Record<QuestionKind, string>>
 }
 
 // The Gemini models offered under Models once a key is saved. Only the model
@@ -246,7 +249,9 @@ export const GEMINI_MODELS: Record<string, GeminiModel> = {
   "gemini-3.5-flash-lite": {
     label: "Gemini 3.5 Flash-Lite",
     thinking: "low",
-    byQuestion: { sum: "low", person: "low", estimate: "medium", other: "medium" }
+    byQuestion: { sum: "low", person: "low", estimate: "low", other: "medium" },
+    // Trial (9 Dec ladder): estimates go to Gemini 4 Hydrogen at low.
+    modelByQuestion: { estimate: "gemini-4-hydrogen" }
   }
 }
 

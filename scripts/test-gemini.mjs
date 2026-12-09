@@ -210,7 +210,21 @@ test("a definition or an estimate is given more thinking than a sum", { timeout:
     const levels = remote.sent.map((r) => r.body.generation_config.thinking_level)
     const spec = config.GEMINI_MODELS[MODEL]
     assert.deepEqual(levels, [spec.byQuestion.other, spec.byQuestion.estimate, spec.byQuestion.sum])
-    assert.deepEqual(levels, ["medium", "medium", "low"])
+    assert.deepEqual(levels, ["medium", "low", "low"])
+  } finally {
+    done()
+  }
+})
+
+test("an estimate is asked of the model set for it; other questions of the chosen model", { timeout: 10000 }, async () => {
+  const { remote, client, usage, done } = await setUp({ replies: [{ words: ["About 15,000."] }, { words: ["81."] }] })
+  try {
+    await say(client, "Roughly how many petrol stations are there in France? Give me a range.")
+    client.cancel()
+    await say(client, "What is 18% of 450?")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [spec.modelByQuestion.estimate, MODEL])
+    assert.deepEqual(usage.map((u) => u.model), [spec.modelByQuestion.estimate, MODEL])
   } finally {
     done()
   }
