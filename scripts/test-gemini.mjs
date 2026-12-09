@@ -230,6 +230,49 @@ test("an estimate is asked of the model set for it; other questions of the chose
   }
 })
 
+const ESTIMATE = "Roughly how many petrol stations are there in France? Give me a range."
+
+test("if the model set for estimates fails before its first words, the chosen model answers, and the Mac's model is not asked", { timeout: 10000 }, async () => {
+  const { remote, here, client, notices, done } = await setUp({ replies: [refused(503, "overloaded"), { words: ["About 11,000."] }] })
+  try {
+    const { reply } = await say(client, ESTIMATE)
+    assert.equal(reply, "About 11,000.")
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [config.GEMINI_MODELS[MODEL].modelByQuestion.estimate, MODEL])
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /^Gemini 4 Hydrogen did not answer \(.+\), so Gemini 3\.5 Flash-Lite is answering instead\.$/)
+  } finally {
+    done()
+  }
+})
+
+test("a model set for estimates that says nothing is waited for only as long as the usual first-words clock", { timeout: 10000 }, async () => {
+  const { remote, client, notices, done } = await setUp({ options: { firstWordsMs: 300 }, replies: [{ silent: true }, { words: ["About 11,000."] }] })
+  try {
+    const started = Date.now()
+    assert.equal((await say(client, ESTIMATE)).reply, "About 11,000.")
+    assert.ok(Date.now() - started < 3000)
+    assert.equal(remote.sent.length, 2)
+    assert.equal(notices.length, 1)
+  } finally {
+    done()
+  }
+})
+
+test("sums worded loosely are still sums, so they stay with the fast model", { timeout: 10000 }, async () => {
+  const replies = Array.from({ length: 4 }, () => ({ words: ["Done."] }))
+  const { remote, client, done } = await setUp({ replies })
+  try {
+    for (const q of ["Roughly what is 17% of 4,300?", "About how much is 250 times 36?", "What's 1,000 divided by 8, approximately?", "Estimate 19 times 21."]) {
+      await say(client, q)
+      client.cancel()
+    }
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [MODEL, MODEL, MODEL, MODEL])
+  } finally {
+    done()
+  }
+})
+
 test("two parts of an answer are kept apart, and space before the first word is dropped", { timeout: 10000 }, async () => {
   const { client, done } = await setUp({ replies: [{ words: ["\n", " First."], parts: "Second." }] })
   try {

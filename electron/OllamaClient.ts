@@ -811,9 +811,9 @@ export class OllamaClient {
       const routed = this.gemini.modelFor(this.model, question)
       if (routed !== this.model) askAs = routed
     }
-    try {
-      // Gemini has its own room for an answer: any thinking counts towards it.
-      return await this.gemini.stream(
+    // Gemini has its own room for an answer: any thinking counts towards it.
+    const ask = (as: string | undefined) =>
+      this.gemini!.stream(
         this.model,
         messages,
         signal,
@@ -824,12 +824,26 @@ export class OllamaClient {
         onCutShort,
         GEMINI_ANSWER_TOKENS,
         thinking,
-        askAs
+        as
       )
+    try {
+      return await ask(askAs)
     } catch (error) {
       if (!(error instanceof GeminiError)) throw error // stopped, for one
       if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)
       why = error.message
+    }
+    // The model set for this kind of question failed before its first words:
+    // the chosen model answers instead, before the one on this Mac is tried.
+    if (askAs) {
+      this.onNotice(`${this.gemini.label(askAs)} did not answer (${why}), so ${this.gemini.label(this.model)} is answering instead.`)
+      try {
+        return await ask(undefined)
+      } catch (error) {
+        if (!(error instanceof GeminiError)) throw error
+        if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)
+        why = error.message
+      }
     }
     const model = this.standIn
     // No model on this Mac to stand in (an 8 GB Mac runs without Ollama):

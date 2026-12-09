@@ -338,13 +338,19 @@ export function wantsCheck(text: string): boolean {
 // figure, a ballpark, or "how many ... in a year / in Britain".
 const ESTIMATE =
   /\b(?:estimate|ballpark|order of magnitude|back[- ]of[- ](?:the[- ])?envelope|(?:give|gimme)(?: me| us)? a range|a range(?:,| is fine| please|\.|\?|$)|roughly how (?:many|much|big|long)|about how (?:many|much|big|long)|how (?:many|much)\b[^.?!]*\b(?:in a (?:year|day|week)|a year|per year|each year|every year|in (?:the world|britain|the uk|london|europe))\b)/i
+// A whole sum written out, two figures and what to do with them ("250 times
+// 36", "17% of 4,300", "1,000 divided by 8"): worded as an estimate ("About
+// how much is 250 times 36?"), it is still a sum, and stays with the fast
+// model rather than going to the one set for estimates (9 Dec 2026).
+const SUM_WRITTEN_OUT =
+  /\d[\d.,]*\s*(?:%|percent|per cent)?\s*(?:times|plus|minus|divided by|multiplied by|[x×*+/])\s*\d|\d[\d.,]*\s*(?:%|percent|per cent)\s*of\s*\d/i
 
 // What kind of question it is, for the thinking a Gemini model is given (see
 // byQuestion in config.ts): an estimate; a sum or puzzle with figures to
 // work from (wantsCheck); one about the person (as the notes search takes
 // it); or anything else, such as a definition or an explanation.
 export function thinkingKind(text: string): QuestionKind {
-  if (ESTIMATE.test(text)) return "estimate"
+  if (ESTIMATE.test(text) && !SUM_WRITTEN_OUT.test(text)) return "estimate"
   if (wantsCheck(text)) return "sum"
   if (PERSONAL_QUESTION.test(text) || asksAboutPerson(text)) return "person"
   return "other"

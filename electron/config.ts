@@ -244,28 +244,39 @@ export interface GeminiModel {
 // the user, and "medium" did better again on energy definitions and
 // estimates, but put first words up 3.5 s after the question (median), too
 // slow for every question. So sums, puzzles and questions about the user get
-// low, and estimates and other questions (definitions, explanations) medium.
+// low, and other questions (definitions, explanations) medium.
+// Estimates (9 Dec 2026 ladder and decision run) go to Gemini 4 Hydrogen at
+// low thinking: on the 110 heard decision clips the estimates in range went
+// from 2 of 12 to 6 of 12, with no slower answers (reasoning median 3.0 s).
+// If Hydrogen fails before its first words, Flash-Lite answers instead.
 export const GEMINI_MODELS: Record<string, GeminiModel> = {
   "gemini-3.5-flash-lite": {
     label: "Gemini 3.5 Flash-Lite",
     thinking: "low",
     byQuestion: { sum: "low", person: "low", estimate: "low", other: "medium" },
-    // Trial (9 Dec ladder): estimates go to Gemini 4 Hydrogen at low.
     modelByQuestion: { estimate: "gemini-4-hydrogen" }
   }
+}
+
+// Names for the models asked only on the chosen model's behalf (above) or by
+// "Think harder" (below), for notices.
+export const GEMINI_HELPER_LABELS: Record<string, string> = {
+  "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+  "gemini-4-neon": "Gemini 4 Neon"
 }
 
 // "Think harder": the last question asked again of a stronger model, on
 // request. On the 30 hardest practice questions (levels 5 and 6 of the
 // 9 Dec 2026 ladder) Flash-Lite got 12 right; Gemini 4 Neon at low thinking
 // got 30, with first words after 13.5 s (median; 27 s for the slowest tenth)
-// and about 5 cents a question. It takes longer to start than the everyday
+// and about 5 cents a question; the slowest of the 30 began after 45.9 s,
+// so it is given 60 s. It takes longer to start than the everyday
 // clock allows, and thinks at length, so it has its own clock and room.
 export const THINK_HARDER = {
   model: "gemini-4-neon",
   label: "Gemini 4 Neon",
   thinking: "low" as ThinkingLevel,
-  firstWordsMs: 90000,
+  firstWordsMs: 60000,
   maxTokens: 32000
 }
 

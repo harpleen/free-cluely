@@ -641,7 +641,7 @@ async function thinkHarder(): Promise<void> {
     toPage("chat:message", { id: randomUUID(), role: "user", text: `Think harder: ${question}` })
     const id = randomUUID()
     toPage("chat:message", { id, role: "assistant", text: "", pending: true, forHeard: false })
-    toPage("chat:notice", `${THINK_HARDER.label} is thinking. It usually starts within 15 to 30 seconds.`)
+    toPage("chat:notice", `${THINK_HARDER.label} is thinking. It usually starts within 15 to 30 seconds; Reset stops it.`)
     try {
       await ollama.thinkHarder((piece) => toPage("chat:chunk", { id, piece }))
       toPage("chat:done", { id })

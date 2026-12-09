@@ -14,6 +14,7 @@ import { execFile } from "node:child_process"
 
 import {
   GEMINI_FIRST_WORDS_MS,
+  GEMINI_HELPER_LABELS,
   GEMINI_IDLE_MS,
   GEMINI_KEY_SERVICE,
   GEMINI_MODELS,
@@ -143,6 +144,11 @@ export class Gemini {
       (model === THINK_HARDER.model ? { label: THINK_HARDER.label, thinking: THINK_HARDER.thinking } : undefined)
     if (!found) throw new GeminiError(`"${model}" is not a Gemini model the app knows`)
     return found
+  }
+
+  // A model's name for a notice.
+  label(model: string): string {
+    return this.options.models?.[model]?.label ?? GEMINI_MODELS[model]?.label ?? GEMINI_HELPER_LABELS[model] ?? model
   }
 
   // The thinking level for a question asked in the chat: the model's level
