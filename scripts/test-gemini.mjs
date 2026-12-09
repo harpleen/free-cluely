@@ -902,6 +902,23 @@ test("Think harder waits longer for first words than an everyday answer, and a f
   }
 })
 
+test("Reset while Think harder is waiting stops it, and its answer replaces nothing", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["3896."] }, { silent: true }, { words: ["Fresh."] }] })
+  try {
+    await say(client, HARD)
+    const waiting = client.thinkHarder(() => {})
+    while (remote.sent.length < 2) await new Promise((r) => setTimeout(r, 5))
+    client.reset()
+    await assert.rejects(waiting, /Cancelled/)
+    assert.equal(client.lastQuestion(), null)
+    await say(client, "A new question?")
+    const texts = remote.sent[2].body.input.filter((s) => s.type === "model_output").map((s) => s.content[0].text)
+    assert.ok(!texts.includes("3896."))
+  } finally {
+    done()
+  }
+})
+
 test("Think harder has its own shortcut, which no other action uses", () => {
   assert.equal(config.SHORTCUTS.thinkHarder, "Control+Alt+T")
   const all = Object.values(config.SHORTCUTS)
