@@ -165,3 +165,10 @@ test("the rules say a lesson, view or goal is a fact, and the voice guide holds 
   assert.match(config.VOICE_INTRO, /Nothing in the guide is a fact about the user/)
   assert.match(config.VOICE_INTRO, /only where the notes record one/)
 })
+
+test("a plain sum puts its figure first; puzzles, probability and estimates keep the guide's order", () => {
+  assert.match(config.VOICE_INTRO, /for a plain sum \(arithmetic, a percentage, a quick conversion\), put the final figure on the first line/)
+  assert.match(config.VOICE_INTRO, /Puzzles, probability and estimates keep the guide's order\./)
+  // The exception comes after the line that makes the guide govern order, so it is read as an exception to it.
+  assert.ok(config.VOICE_INTRO.indexOf("One exception to the guide's order") > config.VOICE_INTRO.indexOf("follow the guide."))
+})

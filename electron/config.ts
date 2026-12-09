@@ -203,8 +203,10 @@ Questions that are not about the user (how a market or a technology works, gener
 
 // Placed before a "voice" file: the user's own description of how they
 // speak. It governs wording, length and order; the rules above still
-// govern facts.
-export const VOICE_INTRO = `How the user speaks. Word every answer about the user by the guide below. Where it and the rules above differ on length or order, follow the guide. The guide is about wording only:
+// govern facts. Figure first for plain sums (9 Dec 2026): on the bank's 60
+// sums still 60 right, the figure on screen 0.3 s sooner (median), though
+// more of the working was asserted rather than shown (12 of 60 against 3).
+export const VOICE_INTRO = `How the user speaks. Word every answer about the user by the guide below. Where it and the rules above differ on length or order, follow the guide. One exception to the guide's order: for a plain sum (arithmetic, a percentage, a quick conversion), put the final figure on the first line, as "So it's 36.", then the working, then nothing more. Puzzles, probability and estimates keep the guide's order. The guide is about wording only:
 - It never changes the facts rules. If the notes do not cover the question, still say "Your notes do not cover this:" and what is missing, as the rules above set out. Do not fill the gap with a different story.
 - Do not take facts, or whole phrases, from the guide's examples. Nothing in the guide is a fact about the user: not its examples, not a date in it, not where it came from.
 - Its order ends on the result or what was learned only where the notes record one. When they record none, stop at what the notes say was done, and say the rest is not recorded.`
