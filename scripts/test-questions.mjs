@@ -494,3 +494,25 @@ test("each kind of question is told apart for the thinking Gemini is given", () 
   assert.equal(thinkingKind("What is a capacity market?"), "other")
   assert.equal(thinkingKind("Explain the difference between a forward and a future."), "other")
 })
+
+test("reasoning about power and gas markets is told apart from sums, definitions and questions about the person", () => {
+  // Made up for 2.1.1, none from a test bank.
+  const energy = (q) => assert.equal(thinkingKind(q), "energy", q)
+  const not = (q, kind) => assert.equal(thinkingKind(q), kind, q)
+  energy("Spanish solar output is forecast to double tomorrow afternoon. What happens to Spanish day-ahead power prices in those hours, and why?")
+  energy("Power is 80 euros a megawatt hour, gas is 30 and the plant is 50% efficient. What is the spark spread, and would you run it?")
+  energy("You are short 20 MW of Dutch baseload for next week and a cold snap is forecast. Do you hold, and why?")
+  energy("Why would a gas curve flip from contango to backwardation in a cold winter?")
+  energy("A 50 MW battery is full and evening prices are expected to spike. Should it discharge now or wait?")
+  // A definition with no scenario stays with the explanations.
+  not("What is the spark spread?", "other")
+  not("What is a capacity market?", "other")
+  // A plain trade in megawatt hours stays a sum.
+  not("You buy 300 megawatt hours at £61 and sell at £58. What is your profit or loss?", "sum")
+  not("You buy 50 therms of gas at 70 pence a therm and sell at 76 pence. What is your profit?", "sum")
+  // About the person, even in the words of the market.
+  not("Tell me about your experience of trading power markets.", "person")
+  not("Describe a time you managed risk on a gas position.", "person")
+  // Estimates keep their own kind (and their own model).
+  not("Roughly how much electricity does Spain use in a year? Give me a range in TWh.", "estimate")
+})

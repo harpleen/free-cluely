@@ -224,7 +224,7 @@ export const GEMINI_KEY_SERVICE = "gemini-trial"
 export type ThinkingLevel = "minimal" | "low" | "medium" | "high"
 // The kinds of question that may be given their own thinking level: see
 // thinkingKind in questions.ts.
-export type QuestionKind = "estimate" | "sum" | "person" | "other"
+export type QuestionKind = "estimate" | "energy" | "sum" | "person" | "other"
 
 export interface GeminiModel {
   label: string
@@ -248,13 +248,17 @@ export interface GeminiModel {
 // Estimates (9 Dec 2026 ladder and decision run) go to Gemini 4 Hydrogen at
 // low thinking: on the 110 heard decision clips the estimates in range went
 // from 2 of 12 to 6 of 12, with no slower answers (reasoning median 3.0 s).
+// Reasoning about power and gas markets (9 Dec 2026 energy run, 2.1.1) goes
+// to Hydrogen at low thinking too: on 60 market-reasoning questions (typed)
+// it got 34 right against 22 for Flash-Lite, 12 better and none worse, with
+// first words in 4.1 s (median) and 3 of 66 over 8 s.
 // If Hydrogen fails before its first words, Flash-Lite answers instead.
 export const GEMINI_MODELS: Record<string, GeminiModel> = {
   "gemini-3.5-flash-lite": {
     label: "Gemini 3.5 Flash-Lite",
     thinking: "low",
-    byQuestion: { sum: "low", person: "low", estimate: "low", other: "medium" },
-    modelByQuestion: { estimate: "gemini-4-hydrogen" }
+    byQuestion: { sum: "low", person: "low", estimate: "low", energy: "low", other: "medium" },
+    modelByQuestion: { estimate: "gemini-4-hydrogen", energy: "gemini-4-hydrogen" }
   }
 }
 

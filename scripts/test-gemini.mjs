@@ -231,6 +231,39 @@ test("an estimate is asked of the model set for it; other questions of the chose
 })
 
 const ESTIMATE = "Roughly how many petrol stations are there in France? Give me a range."
+// Made up for the 2.1.1 route, none from a test bank.
+const ENERGY = "Spanish solar output is forecast to double tomorrow afternoon. What happens to Spanish day-ahead power prices in those hours, and why?"
+
+test("market reasoning about power and gas is asked of the model set for it, at its thinking level; a plain sum in megawatt hours is not", { timeout: 10000 }, async () => {
+  const { remote, client, usage, done } = await setUp({ replies: [{ words: ["They fall."] }, { words: ["A loss of 900 pounds."] }] })
+  try {
+    await say(client, ENERGY)
+    client.cancel()
+    await say(client, "You buy 300 megawatt hours at £61 and sell at £58. What is your profit or loss?")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.equal(spec.modelByQuestion.energy, "gemini-4-hydrogen")
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [spec.modelByQuestion.energy, MODEL])
+    assert.deepEqual(usage.map((u) => u.model), [spec.modelByQuestion.energy, MODEL])
+    assert.deepEqual(remote.sent.map((r) => r.body.generation_config.thinking_level), [spec.byQuestion.energy, spec.byQuestion.sum])
+    assert.deepEqual(remote.sent.map((r) => r.body.generation_config.thinking_level), ["low", "low"])
+  } finally {
+    done()
+  }
+})
+
+test("if the model set for market reasoning fails before its first words, the chosen model answers, and the Mac's model is not asked", { timeout: 10000 }, async () => {
+  const { remote, here, client, notices, done } = await setUp({ replies: [refused(503, "overloaded"), { words: ["They fall."] }] })
+  try {
+    const { reply } = await say(client, ENERGY)
+    assert.equal(reply, "They fall.")
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [config.GEMINI_MODELS[MODEL].modelByQuestion.energy, MODEL])
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /^Gemini 4 Hydrogen did not answer \(.+\), so Gemini 3\.5 Flash-Lite is answering instead\.$/)
+  } finally {
+    done()
+  }
+})
 
 test("if the model set for estimates fails before its first words, the chosen model answers, and the Mac's model is not asked", { timeout: 10000 }, async () => {
   const { remote, here, client, notices, done } = await setUp({ replies: [refused(503, "overloaded"), { words: ["About 11,000."] }] })

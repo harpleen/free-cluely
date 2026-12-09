@@ -345,12 +345,42 @@ const ESTIMATE =
 const SUM_WRITTEN_OUT =
   /\d[\d.,]*\s*(?:%|percent|per cent)?\s*(?:times|plus|minus|divided by|multiplied by|[x×*+/])\s*\d|\d[\d.,]*\s*(?:%|percent|per cent)\s*of\s*\d/i
 
+// Reasoning about power and gas markets (energy run, 9 Dec 2026): words of
+// the market (units of energy, the markets and contracts, plants, spreads,
+// the curve) together with figures to work from or a scenario or a decision
+// ("suppose", "what happens", "would you hold", "why does"). A bare
+// definition ("What is the spark spread?") is not counted, and nor is a
+// question about the person ("your experience of power markets", "a time
+// you"). A short "... and why?" is not taken as about the person here, as
+// it is for the notes: "Do you hold, and why?" asks for market reasoning.
+// Units alone are not enough: "You buy 200 megawatt hours at £55 and sell
+// at £46. What is your profit or loss?" is a plain sum and stays one; with
+// units, a scenario or a judgement must be asked ("what happens", "would
+// you", "why does"), not only a trade to add up.
+const ENERGY_UNITS = /\b(?:[kmgt]wh|mw|gw|(?:kilo|mega|giga|tera)[- ]?watt(?:s|[- ]hours?)?)\b/i
+const ENERGY_JUDGEMENT =
+  /\b(?:suppose|what happens|what (?:do|would|should) you|would you|should|do you|expect|hold|hedge|run|running|worth|quote|why (?:does|do|would|is|are)|how (?:would|does|do|will)|explain why|walk (?:me|us) through)\b/i
+const ENERGY_MARKET =
+  /\b(?:day[- ]ahead|intraday|base[- ]?load|peak[- ]?load|(?:clean )?(?:spark|dark) spreads?|merit order|contango|backwardation|forward curve|ttf|nbp|eex|epex|euas?|carbon (?:prices?|permits?|allowances?)|imbalance prices?|capacity factors?|interconnectors?|wind (?:farms?|output|generation|forecasts?)|solar (?:farms?|output|generation)|(?:gas|coal|lignite|nuclear|power)[- ](?:fired )?(?:plants?|stations?|generators?)|ccgts?|heat rates?|(?:power|electricity|gas) (?:prices?|markets?|demand|storage))\b/i
+const ENERGY_REASONING =
+  /\b(?:suppose|if|what happens|what (?:do|would|should) you|would you|should|do you|expect|hold|buy|sell|hedge|run|running|worth|quote|why (?:does|do|would|is|are)|how (?:would|does|do|will|much)|explain why|walk (?:me|us) through)\b/i
+export function asksEnergyReasoning(text: string): boolean {
+  const market = ENERGY_MARKET.test(text)
+  if (!market && !ENERGY_UNITS.test(text)) return false
+  if (WRITE_CODE.test(text) || ABOUT_THEM.test(text) || THEIR_RECORD.test(text) || THEIR_PAST.test(text)) return false
+  if (THEIR_STORY.test(text)) return false
+  if (!market) return ENERGY_JUDGEMENT.test(text)
+  return figuresIn(text) >= 1 || ENERGY_REASONING.test(text)
+}
+
 // What kind of question it is, for the thinking a Gemini model is given (see
-// byQuestion in config.ts): an estimate; a sum or puzzle with figures to
-// work from (wantsCheck); one about the person (as the notes search takes
-// it); or anything else, such as a definition or an explanation.
+// byQuestion in config.ts): an estimate; reasoning about power and gas
+// markets (asksEnergyReasoning); a sum or puzzle with figures to work from
+// (wantsCheck); one about the person (as the notes search takes it); or
+// anything else, such as a definition or an explanation.
 export function thinkingKind(text: string): QuestionKind {
   if (ESTIMATE.test(text) && !SUM_WRITTEN_OUT.test(text)) return "estimate"
+  if (asksEnergyReasoning(text)) return "energy"
   if (wantsCheck(text)) return "sum"
   if (PERSONAL_QUESTION.test(text) || asksAboutPerson(text)) return "person"
   return "other"
