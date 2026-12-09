@@ -17,6 +17,7 @@ function listen<T>(channel: string, callback: (payload: T) => void): () => void 
 contextBridge.exposeInMainWorld("api", {
   sendChat: (text: string) => ipcRenderer.invoke("chat:send", text),
   resetChat: () => ipcRenderer.invoke("chat:reset"),
+  thinkHarder: () => ipcRenderer.invoke("chat:think-harder"),
   getModels: () => ipcRenderer.invoke("models:state"),
   setModel: (name: string) => ipcRenderer.invoke("models:set", name),
   getNotes: () => ipcRenderer.invoke("notes:state"),

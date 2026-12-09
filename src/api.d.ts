@@ -87,6 +87,7 @@ export interface Shortcuts {
   listen: string
   answerNow: string
   resetChat: string
+  thinkHarder: string
   quit: string
   textBigger: string
   textSmaller: string
@@ -99,6 +100,7 @@ declare global {
     api: {
       sendChat: (text: string) => Promise<void>
       resetChat: () => Promise<void>
+      thinkHarder: () => Promise<void>
       getModels: () => Promise<ModelState>
       setModel: (name: string) => Promise<{ ok: boolean; error?: string }>
       getNotes: () => Promise<NotesState>

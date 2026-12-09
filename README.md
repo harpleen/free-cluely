@@ -8,6 +8,7 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 
 - **Listen to a call.** Press Listen (Ctrl+Option+L). The app hears the sound the Mac is playing, which on a video call is the other person, turns it into text on the Mac, and answers each question as it is asked. See [Listening](#listening).
 - **Screenshot a question.** Press Ctrl+Option+S. macOS reads the text on the main display and the model answers from the text. For a chart or a diagram, Ctrl+Option+Shift+S shows the model the picture as well.
+- **Think harder.** When an answer looks wrong or a question is hard, press Think harder (Ctrl+Option+T). The last question goes again, with the chat before it, to a stronger Gemini model, which is slower to start (15 to 30 seconds) and about 5 cents a question. Its answer takes the earlier one's place in the chat that follow-ups build on. It needs a Gemini key; the model on this Mac does not stand in for it.
 - **Chat.** Type a question; the reply streams in. The last few exchanges are remembered (up to six, then cut back to two) so that a follow-up makes sense; Reset clears them.
 - **Check a sum.** Under a worked sum or puzzle the app can add the figure printed by a short program it has run. See [Checking sums](#checking-sums).
 - **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
@@ -285,6 +286,7 @@ This compiles the helper and the main process, starts the page server on port 51
 | Ctrl+Option+S | Screenshot the main display, read the text in it, and answer |
 | Ctrl+Option+Shift+S | The same, showing the model the picture too (charts, diagrams; several seconds slower) |
 | Ctrl+Option+R | Reset the chat (also stops a reply in progress) |
+| Ctrl+Option+T | Think harder: ask the last question again of Gemini 4 Neon (needs a Gemini key; starts in 15 to 30 s, about 5 cents) |
 | Ctrl+Option+Q | Quit |
 
 Drag the bar to move the window.

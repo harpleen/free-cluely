@@ -248,6 +248,20 @@ export const GEMINI_MODELS: Record<string, GeminiModel> = {
   }
 }
 
+// "Think harder": the last question asked again of a stronger model, on
+// request. On the 30 hardest practice questions (levels 5 and 6 of the
+// 9 Dec 2026 ladder) Flash-Lite got 12 right; Gemini 4 Neon at low thinking
+// got 30, with first words after 13.5 s (median; 27 s for the slowest tenth)
+// and about 5 cents a question. It takes longer to start than the everyday
+// clock allows, and thinks at length, so it has its own clock and room.
+export const THINK_HARDER = {
+  model: "gemini-4-neon",
+  label: "Gemini 4 Neon",
+  thinking: "low" as ThinkingLevel,
+  firstWordsMs: 90000,
+  maxTokens: 32000
+}
+
 // Room for an answer, any private thinking included. Its answers in the
 // trial were short; the local model's limit is ANSWER_MAX_TOKENS.
 export const GEMINI_ANSWER_TOKENS = 4000
@@ -378,6 +392,7 @@ export const SHORTCUTS = {
   listen: "Control+Alt+L",
   answerNow: "Control+Alt+A",
   resetChat: "Control+Alt+R",
+  thinkHarder: "Control+Alt+T",
   quit: "Control+Alt+Q",
   textBigger: "Control+Alt+=",
   textSmaller: "Control+Alt+-"

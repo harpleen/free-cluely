@@ -242,6 +242,16 @@ export default function App() {
         <button className={barButton} type="button" title={keys(shortcuts?.resetChat)} onClick={() => window.api.resetChat()}>
           Reset
         </button>
+        {/* The last question asked again of a stronger, slower model. */}
+        <button
+          className={`${barButton} disabled:opacity-40`}
+          type="button"
+          title={`Ask the last question again of a stronger model, which takes 15 to 30 seconds to start (${keys(shortcuts?.thinkHarder)})`}
+          disabled={busy || !messages.some((m) => m.role === "assistant" && !m.pending && !m.failed)}
+          onClick={() => window.api.thinkHarder()}
+        >
+          Think harder
+        </button>
         <button
           className={`${barButton} text-red-300 hover:text-red-200`}
           type="button"

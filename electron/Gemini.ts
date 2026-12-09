@@ -18,6 +18,7 @@ import {
   GEMINI_KEY_SERVICE,
   GEMINI_MODELS,
   GEMINI_URL,
+  THINK_HARDER,
   type GeminiModel,
   type ThinkingLevel
 } from "./config"
@@ -136,7 +137,10 @@ export class Gemini {
   }
 
   private settings(model: string): GeminiModel {
-    const found = this.options.models?.[model] ?? GEMINI_MODELS[model]
+    const found =
+      this.options.models?.[model] ??
+      GEMINI_MODELS[model] ??
+      (model === THINK_HARDER.model ? { label: THINK_HARDER.label, thinking: THINK_HARDER.thinking } : undefined)
     if (!found) throw new GeminiError(`"${model}" is not a Gemini model the app knows`)
     return found
   }
@@ -175,7 +179,8 @@ export class Gemini {
     onChunk: (piece: string) => void,
     onCutShort: () => void,
     maxTokens: number,
-    thinking?: ThinkingLevel
+    thinking?: ThinkingLevel,
+    firstWordsMs?: number // "Think harder" waits longer for first words
   ): Promise<string> {
     const key = await this.theKey()
     const body = JSON.stringify(this.request(model, messages, maxTokens, thinking))
@@ -183,7 +188,7 @@ export class Gemini {
     const within = (ms: number) => setTimeout(() => quiet.abort(), ms)
     // Until the first words, the clock is the first-words one; after them,
     // the gap allowed between parts.
-    let timer = within(this.options.firstWordsMs ?? GEMINI_FIRST_WORDS_MS)
+    let timer = within(firstWordsMs ?? this.options.firstWordsMs ?? GEMINI_FIRST_WORDS_MS)
     const usage: GeminiUsage = { model, input: 0, cached: 0, output: 0, thought: 0, status: null }
     let reply = ""
     let lastText: number | null = null

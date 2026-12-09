@@ -781,3 +781,72 @@ test("choosing Gemini keeps the model on this Mac as its stand-in", () => {
   assert.equal(isGemini("gemma4:12b"), false)
   assert.equal(isGemini("toString"), false)
 })
+
+// ---------- "Think harder" ----------
+
+const HARD = "Count the permutations of 1 to 8 where p(i) is neither i nor i + 1."
+
+test("Think harder asks the last question again of the stronger model, with the chat before it, and its answer takes the earlier one's place", { timeout: 10000 }, async () => {
+  const { remote, here, client, done } = await setUp({ replies: [{ words: ["3896."] }, { words: ["5413."] }, { words: ["Because."] }] })
+  try {
+    await say(client, HARD)
+    assert.equal(client.lastQuestion(), HARD)
+    let shown = ""
+    assert.equal(await client.thinkHarder((piece) => (shown += piece)), "5413.")
+    assert.equal(shown, "5413.")
+    const [first, again] = remote.sent.map((r) => r.body)
+    assert.equal(first.model, MODEL)
+    assert.equal(again.model, config.THINK_HARDER.model)
+    assert.deepEqual(again.input, first.input) // the same question, as it was sent, with the same chat before it
+    assert.deepEqual(again.generation_config, {
+      thinking_level: config.THINK_HARDER.thinking,
+      thinking_summaries: "none",
+      max_output_tokens: config.THINK_HARDER.maxTokens
+    })
+    // A follow-up builds on the better answer, and the earlier one is gone.
+    await say(client, "Why?")
+    const texts = remote.sent[2].body.input.filter((s) => s.type === "model_output").map((s) => s.content[0].text)
+    assert.ok(texts.includes("5413."))
+    assert.ok(!texts.includes("3896."))
+    assert.equal(remote.sent[2].body.model, MODEL) // the everyday model again
+    assert.equal(here.sent.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("with nothing answered, Think harder asks nothing", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp()
+  try {
+    assert.equal(client.lastQuestion(), null)
+    await assert.rejects(client.thinkHarder(() => {}), /Nothing has been answered yet/)
+    assert.equal(remote.sent.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("Think harder waits longer for first words than an everyday answer, and a failure keeps the earlier answer", { timeout: 10000 }, async () => {
+  const { remote, here, client, done } = await setUp({
+    options: { firstWordsMs: 200 },
+    replies: [{ words: ["3896."] }, { words: ["5413."], quiet: { after: 1, ms: 600 } }, refused(500, "busy"), { words: ["Fine."] }]
+  })
+  try {
+    await say(client, HARD)
+    assert.equal(await client.thinkHarder(() => {}), "5413.") // 600 ms before its words: too slow for an everyday answer here
+    await assert.rejects(client.thinkHarder(() => {}), /could not answer.*The earlier answer stands/)
+    assert.equal(here.sent.length, 0) // the model on this Mac does not stand in
+    assert.equal(client.lastQuestion(), HARD)
+    await say(client, "And?")
+    const texts = remote.sent[3].body.input.filter((s) => s.type === "model_output").map((s) => s.content[0].text)
+    assert.ok(texts.includes("5413."))
+  } finally {
+    done()
+  }
+})
+
+test("Think harder has its own shortcut, which no other action uses", () => {
+  assert.equal(config.SHORTCUTS.thinkHarder, "Control+Alt+T")
+  const all = Object.values(config.SHORTCUTS)
+  assert.equal(new Set(all).size, all.length)
+})

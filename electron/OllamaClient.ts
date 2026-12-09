@@ -21,6 +21,7 @@ import {
   OPENING,
   SYSTEM_PROMPT,
   GEMINI_ANSWER_TOKENS,
+  THINK_HARDER,
   type ThinkingLevel,
   VOICE_INTRO
 } from "./config"
@@ -568,6 +569,54 @@ export class OllamaClient {
       })
     } catch {
       // Ollama lets go by itself after KEEP_ALIVE anyway.
+    }
+  }
+
+  // The question "Think harder" would ask again: the last one answered, in
+  // the words shown in the chat. null when nothing has been answered.
+  lastQuestion(): string | null {
+    const answered = this.history[this.history.length - 1]
+    const asked = this.history[this.history.length - 2]
+    if (answered?.role !== "assistant" || asked?.role !== "user") return null
+    return asked.plain ?? asked.content
+  }
+
+  // "Think harder": the last question, exactly as it was sent (notes, screen
+  // text and picture included) and with the chat before it, asked again of
+  // THINK_HARDER's model, which has its own clock for first words and more
+  // room to think. Its answer takes the place of the earlier one, so a
+  // follow-up builds on it. Only Gemini can do this: the model on this Mac
+  // does not stand in, and a failure is said plainly.
+  async thinkHarder(onChunk: (piece: string) => void): Promise<string> {
+    if (this.controller) throw new Error("Still answering the last question.")
+    if (this.lastQuestion() === null) throw new Error("Nothing has been answered yet, so there is nothing to think harder about.")
+    if (!this.gemini) throw new Error("Think harder needs Gemini, which is not set up")
+    this.dropSettle()
+    this.dropCheck()
+    const answered = this.history[this.history.length - 1]
+    const before = this.history.slice(0, -1)
+    this.controller = new AbortController()
+    this.askedAt = Date.now()
+    try {
+      const reply = await this.gemini.stream(
+        THINK_HARDER.model,
+        this.opened(this.system(), before),
+        this.controller.signal,
+        onChunk,
+        () => onChunk("\n\n*(Cut short: the answer ran too long.)*"),
+        THINK_HARDER.maxTokens,
+        THINK_HARDER.thinking,
+        THINK_HARDER.firstWordsMs
+      )
+      // Reset while it was answering leaves nothing to replace.
+      const at = this.history.lastIndexOf(answered)
+      if (at >= 0) this.history[at] = { role: "assistant", content: reply }
+      return reply
+    } catch (error) {
+      if (error instanceof GeminiError) throw new Error(`${THINK_HARDER.label} could not answer: ${error.message}. The earlier answer stands.`)
+      throw error
+    } finally {
+      this.controller = null
     }
   }
 

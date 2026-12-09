@@ -18,6 +18,7 @@ import {
   SCREEN_TEXT_MAX_CHARS,
   SCREEN_TEXT_MIN_CHARS,
   SHORTCUTS,
+  THINK_HARDER,
   VOICE_MAX_CHARS
 } from "./config"
 import { fixedNotes, gatherNotes, leftOut, pinnedSent, type Gathered } from "./gather"
@@ -622,6 +623,35 @@ async function resetChat(): Promise<void> {
   toPage("chat:reset")
 }
 
+// "Think harder": the last question answered, asked again of a stronger
+// model (THINK_HARDER in config.ts), which is slower to start. Asked for by
+// the user, so it waits for nothing heard; while anything is still being
+// answered it is refused, as a typed question is.
+async function thinkHarder(): Promise<void> {
+  if (working !== null) {
+    toPage("chat:notice", "Still answering. Think harder once the answer is finished.")
+    return
+  }
+  const question = ollama.lastQuestion()
+  if (question === null) {
+    toPage("chat:notice", "Nothing has been answered yet, so there is nothing to think harder about.")
+    return
+  }
+  await run("typed", async () => {
+    toPage("chat:message", { id: randomUUID(), role: "user", text: `Think harder: ${question}` })
+    const id = randomUUID()
+    toPage("chat:message", { id, role: "assistant", text: "", pending: true, forHeard: false })
+    toPage("chat:notice", `${THINK_HARDER.label} is thinking. It usually starts within 15 to 30 seconds.`)
+    try {
+      await ollama.thinkHarder((piece) => toPage("chat:chunk", { id, piece }))
+      toPage("chat:done", { id })
+    } catch (error) {
+      if (message(error) === "Cancelled.") toPage("chat:done", { id, stopped: true })
+      else toPage("chat:error", { id, error: message(error) })
+    }
+  })
+}
+
 // ---------- listening ----------
 
 const listener = new Listener(
@@ -711,6 +741,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle("chat:reset", () => resetChat())
+  ipcMain.handle("chat:think-harder", () => thinkHarder())
 
   // Gemini's models are offered only once the user has saved a key.
   const geminiModels = async () =>
@@ -957,6 +988,7 @@ function registerShortcuts(): void {
       [SHORTCUTS.listen, () => toggleListening()],
       [SHORTCUTS.answerNow, () => answerNow()],
       [SHORTCUTS.resetChat, () => void resetChat()],
+      [SHORTCUTS.thinkHarder, () => void thinkHarder()],
       [SHORTCUTS.quit, () => app.quit()],
       [SHORTCUTS.textBigger, () => stepText(1)],
       [SHORTCUTS.textSmaller, () => stepText(-1)]
@@ -992,6 +1024,7 @@ function createTray(): void {
       { label: "Listen to the call (on or off)", accelerator: SHORTCUTS.listen, click: () => toggleListening() },
       { label: "Answer what was just said", accelerator: SHORTCUTS.answerNow, click: () => answerNow() },
       { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => void resetChat() },
+      { label: "Think harder about the last question", accelerator: SHORTCUTS.thinkHarder, click: () => void thinkHarder() },
       { type: "separator" },
       { label: "Bigger text", accelerator: SHORTCUTS.textBigger, click: () => stepText(1) },
       { label: "Smaller text", accelerator: SHORTCUTS.textSmaller, click: () => stepText(-1) },
