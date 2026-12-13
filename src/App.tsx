@@ -256,22 +256,6 @@ export default function App() {
         <button className={barButton} type="button" title={keys(shortcuts?.resetChat)} onClick={() => window.api.resetChat()}>
           Reset
         </button>
-        {/* The model buttons: this question, asked of the model pressed. */}
-        <span className="shrink-0 flex items-center gap-0.5" data-control="model-picks">
-          {picks.map((pick) => (
-            <button
-              key={pick.key}
-              className={`${barButton} disabled:opacity-40`}
-              type="button"
-              data-pick={pick.key}
-              title={`Ask ${pick.label}, ${pick.hint}. It answers what you have typed, or what was just heard, or the last question again (${keys(shortcuts?.[pick.shortcut])})`}
-              disabled={practising}
-              onClick={() => pickModel(pick.key)}
-            >
-              {pick.name}
-            </button>
-          ))}
-        </span>
         <button
           className={`${barButton} text-red-300 hover:text-red-200`}
           type="button"
@@ -281,6 +265,31 @@ export default function App() {
           Quit
         </button>
       </div>
+
+      {/* The model buttons: this question, asked of the model pressed. On a
+          row of their own, so the bar still fits a narrow window, and with
+          their keys shown, since on a call they are pressed without looking. */}
+      {picks.length > 0 && (
+        <div
+          className="shrink-0 mt-1 text-xs text-white/90 liquid-glass-bar py-1 px-3 flex items-center gap-2"
+          data-control="model-picks"
+        >
+          <span className="text-[11px] leading-none whitespace-nowrap text-white/60">Answer with</span>
+          {picks.map((pick) => (
+            <button
+              key={pick.key}
+              className={`${barButton} whitespace-nowrap disabled:opacity-40`}
+              type="button"
+              data-pick={pick.key}
+              title={`Ask ${pick.label}, ${pick.hint}. It answers what you have typed, or what was just heard, or the last question again (${keys(shortcuts?.[pick.shortcut])})`}
+              disabled={practising}
+              onClick={() => pickModel(pick.key)}
+            >
+              {pick.name} <span className="text-white/50">{keys(shortcuts?.[pick.shortcut])}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Everything under the bar, at the chosen text size. It scrolls as a
           whole only when open panels leave the chat too little room. (Its
