@@ -80,6 +80,15 @@ export interface PracticeState {
   standIn: string | null // the same, for the questions
 }
 
+// A model button: one question asked of the model picked.
+export interface ModelPickInfo {
+  key: string
+  name: string // on the button
+  label: string // the model's full name
+  hint: string
+  shortcut: "pickFast" | "pickHydrogen" | "pickNeon"
+}
+
 export interface Shortcuts {
   toggleWindow: string
   screenshot: string
@@ -88,6 +97,9 @@ export interface Shortcuts {
   answerNow: string
   resetChat: string
   thinkHarder: string
+  pickFast: string
+  pickHydrogen: string
+  pickNeon: string
   quit: string
   textBigger: string
   textSmaller: string
@@ -101,6 +113,12 @@ declare global {
       sendChat: (text: string) => Promise<void>
       resetChat: () => Promise<void>
       thinkHarder: () => Promise<void>
+      // A model button: asks `typed` if given, else what was just heard, else
+      // the question being answered or the last one answered, of that model.
+      askWith: (key: string, typed?: string) => Promise<void>
+      getPicks: () => Promise<ModelPickInfo[]>
+      // A model button's shortcut was pressed.
+      onPick: (cb: (key: string) => void) => Unsubscribe
       getModels: () => Promise<ModelState>
       setModel: (name: string) => Promise<{ ok: boolean; error?: string }>
       getNotes: () => Promise<NotesState>

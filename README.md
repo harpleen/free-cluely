@@ -8,7 +8,8 @@ This is a personal fork of [Prat011/free-cluely](https://github.com/Prat011/free
 
 - **Listen to a call.** Press Listen (Ctrl+Option+L). The app hears the sound the Mac is playing, which on a video call is the other person, turns it into text on the Mac, and answers each question as it is asked. See [Listening](#listening).
 - **Screenshot a question.** Press Ctrl+Option+S. macOS reads the text on the main display and the model answers from the text. For a chart or a diagram, Ctrl+Option+Shift+S shows the model the picture as well.
-- **Think harder.** When an answer looks wrong or a question is hard, press Think harder (Ctrl+Option+T). The last question goes again, with the chat before it, to a stronger Gemini model, which is slower to start (15 to 30 seconds) and about 5 cents a question. Its answer takes the earlier one's place in the chat that follow-ups build on. It needs a Gemini key; the model on this Mac does not stand in for it.
+- **Pick the model for a question.** The bar has a button for each Gemini model: Fast (Gemini 3.5 Flash-Lite, Ctrl+Option+1), Hydrogen (Gemini 4 Hydrogen, Ctrl+Option+2) and Neon (Gemini 4 Neon, Ctrl+Option+3). Press one and that model answers this one question, whatever kind of question it is; the next question goes back to the app's own choice. It answers, in this order: what you have typed and not sent; what was just heard and not yet answered (or is being answered, which is stopped and asked again); the question being answered now; or the last question answered, asked again, with the new answer taking the earlier one's place. Fast starts in about 2 seconds; Hydrogen is stronger on puzzles and probability and starts in about 4 seconds, sometimes 10; Neon is the strongest and slowest, often 10 to 20 seconds. If the model picked does not begin in time on a new question, the everyday model answers instead and a notice says so. The buttons need a Gemini model chosen under Models.
+- **Think harder.** When an answer looks wrong or a question is hard, press Ctrl+Option+T, which is the Neon button on a question already answered. The last question goes again, with the chat before it, to a stronger Gemini model, which is slower to start (15 to 30 seconds) and about 5 cents a question. Its answer takes the earlier one's place in the chat that follow-ups build on. It needs a Gemini key; the model on this Mac does not stand in for it.
 - **Chat.** Type a question; the reply streams in. The last few exchanges are remembered (up to six, then cut back to two) so that a follow-up makes sense; Reset clears them.
 - **Check a sum.** Under a worked sum or puzzle the app can add the figure printed by a short program it has run. See [Checking sums](#checking-sums).
 - **Answer from your own notes.** Questions about you ("tell me about yourself", "what did you study") are answered from files in your Obsidian vault, and each answer lists the notes it used. See [Your notes](#your-notes).
@@ -286,6 +287,9 @@ This compiles the helper and the main process, starts the page server on port 51
 | Ctrl+Option+S | Screenshot the main display, read the text in it, and answer |
 | Ctrl+Option+Shift+S | The same, showing the model the picture too (charts, diagrams; several seconds slower) |
 | Ctrl+Option+R | Reset the chat (also stops a reply in progress) |
+| Ctrl+Option+1 | Fast: ask Gemini 3.5 Flash-Lite this question (typed, just heard, being answered, or the last one again) |
+| Ctrl+Option+2 | Hydrogen: the same, of Gemini 4 Hydrogen (about 4 s to start, sometimes 10; about 1.5 cents) |
+| Ctrl+Option+3 | Neon: the same, of Gemini 4 Neon (often 10 to 20 s to start; about 3 to 5 cents) |
 | Ctrl+Option+T | Think harder: ask the last question again of Gemini 4 Neon (needs a Gemini key; starts in 15 to 30 s, about 5 cents) |
 | Ctrl+Option+Q | Quit |
 

@@ -284,6 +284,60 @@ export const THINK_HARDER = {
   maxTokens: 32000
 }
 
+// The model buttons: one question asked of the model the user picks, whatever
+// kind of question it is. The app cannot tell how hard a question is before
+// answering it, and the user, who has just heard it or read it, can. On the
+// 32 TradeMind practice questions the everyday model got wrong (13 Dec 2026),
+// Gemini 4 Hydrogen at low thinking got all 32 right on one asking, with
+// first words after 4.1 s (median; 10.6 s for the slowest tenth), and Gemini 4
+// Neon got 31, with first words after 8.9 s (16.8 s). Hydrogen was given 30 s
+// to begin and the everyday room for its answer in that run, so it has the
+// same here. "Fast" is the everyday model itself, with no kind of question
+// sent elsewhere. A pick with no thinking level takes the model's own level
+// for the kind of question.
+export interface ModelPick {
+  key: string
+  name: string // on the button
+  model: string
+  label: string // in notices
+  hint: string // in the button's tooltip
+  shortcut: "pickFast" | "pickHydrogen" | "pickNeon" // in SHORTCUTS
+  thinking?: ThinkingLevel
+  firstWordsMs?: number
+  maxTokens?: number
+}
+export const MODEL_PICKS: readonly ModelPick[] = [
+  {
+    key: "fast",
+    name: "Fast",
+    model: "gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash-Lite",
+    hint: "the quickest: sums and short questions, about 2 seconds to start",
+    shortcut: "pickFast"
+  },
+  {
+    key: "hydrogen",
+    name: "Hydrogen",
+    model: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    hint: "stronger on puzzles and probability: about 4 seconds to start, sometimes 10",
+    shortcut: "pickHydrogen",
+    thinking: "low",
+    firstWordsMs: 30000
+  },
+  {
+    key: "neon",
+    name: "Neon",
+    model: THINK_HARDER.model,
+    label: THINK_HARDER.label,
+    hint: "the strongest and the slowest: often 10 to 20 seconds to start",
+    shortcut: "pickNeon",
+    thinking: THINK_HARDER.thinking,
+    firstWordsMs: THINK_HARDER.firstWordsMs,
+    maxTokens: THINK_HARDER.maxTokens
+  }
+]
+
 // Room for an answer, any private thinking included. Its answers in the
 // trial were short; the local model's limit is ANSWER_MAX_TOKENS.
 export const GEMINI_ANSWER_TOKENS = 4000
@@ -415,6 +469,10 @@ export const SHORTCUTS = {
   answerNow: "Control+Alt+A",
   resetChat: "Control+Alt+R",
   thinkHarder: "Control+Alt+T",
+  // The model buttons, in the order they stand on the bar.
+  pickFast: "Control+Alt+1",
+  pickHydrogen: "Control+Alt+2",
+  pickNeon: "Control+Alt+3",
   quit: "Control+Alt+Q",
   textBigger: "Control+Alt+=",
   textSmaller: "Control+Alt+-"

@@ -19,6 +19,7 @@ import {
   GEMINI_KEY_SERVICE,
   GEMINI_MODELS,
   GEMINI_URL,
+  MODEL_PICKS,
   THINK_HARDER,
   type GeminiModel,
   type ThinkingLevel
@@ -138,10 +139,13 @@ export class Gemini {
   }
 
   private settings(model: string): GeminiModel {
+    // A model the user may pick for one question (the model buttons).
+    const pick = MODEL_PICKS.find((p) => p.model === model && p.thinking !== undefined)
     const found =
       this.options.models?.[model] ??
       GEMINI_MODELS[model] ??
-      (model === THINK_HARDER.model ? { label: THINK_HARDER.label, thinking: THINK_HARDER.thinking } : undefined)
+      (model === THINK_HARDER.model ? { label: THINK_HARDER.label, thinking: THINK_HARDER.thinking } : undefined) ??
+      (pick?.thinking ? { label: pick.label, thinking: pick.thinking } : undefined)
     if (!found) throw new GeminiError(`"${model}" is not a Gemini model the app knows`)
     return found
   }

@@ -11,6 +11,8 @@ import { PythonSandbox } from "./Calculator"
 import {
   DEV_URL,
   GEMINI_MODELS,
+  MODEL_PICKS,
+  type ModelPick,
   PINNED_MAX_CHARS,
   SCREEN_CONTEXT,
   SCREEN_PICTURE_NOTE,
@@ -138,7 +140,7 @@ const stopping = new Set<number>()
 
 // A question heard while the user's own question was being answered. It
 // is answered when that finishes, if that is soon enough to still matter.
-let waitingQuestion: { text: string; at: number } | null = null
+let waitingQuestion: { text: string; at: number; pick?: ModelPick } | null = null
 const WAITING_QUESTION_MS = 30000
 const stillMatters = (waiting: { at: number }) => Date.now() - waiting.at <= WAITING_QUESTION_MS
 const tellNotAnswered = (waiting: { text: string }) =>
@@ -149,6 +151,16 @@ const tellNotAnswered = (waiting: { text: string }) =>
 
 // The question heard on the call that is being answered now, if any.
 let heardInFlight: string | null = null
+
+// What a question came with: see answer().
+type From = { context?: string; search?: string | null; image?: string }
+
+// The question being answered now, kept so that a model button pressed
+// part-way through can ask the same thing of another model.
+let inFlight: { question: string; from: From; kind: Work } | null = null
+
+// A model button is asking the last question again (see askWith).
+let askingAgain = false
 
 // The fixed notes changed while the model was busy, so it has still to
 // read them.
@@ -213,7 +225,7 @@ async function run(kind: Work, job: () => Promise<void>): Promise<void> {
     const waiting = waitingQuestion
     waitingQuestion = null
     if (waiting && stillMatters(waiting)) {
-      void heard(waiting.text)
+      void heard(waiting.text, waiting.pick)
     } else {
       if (waiting) tellNotAnswered(waiting)
       if (warmOwed) warmModel()
@@ -487,13 +499,15 @@ async function notesState() {
 // `from.context` is material the question came out of (the text of a
 // screenshot) and `from.image` the screenshot itself. `from.search` is
 // what to look up in the notes when that is not the question itself; null
-// means do not search.
-async function answer(
-  question: string,
-  from: { context?: string; search?: string | null; image?: string } = {}
-): Promise<void> {
+// means do not search. `pick` is a model the user chose for this question
+// with a model button; without one the app chooses by the kind of question.
+async function answer(question: string, from: From = {}, pick?: ModelPick): Promise<void> {
   const id = randomUUID()
   const mine = current
+  const flight = working === null ? null : { question, from, kind: working }
+  inFlight = flight
+  // Says the press was taken, before the model has said anything.
+  if (pick) toPage("chat:notice", `Asking ${pick.label}.`)
   toPage("chat:message", { id, role: "assistant", text: "", pending: true, forHeard: working === "heard" })
   try {
     let found: Gathered | null = null
@@ -512,7 +526,8 @@ async function answer(
     if (found) toPage("chat:sources", { id, sources: found.sources })
     await ollama.send(question, from.image, (piece) => toPage("chat:chunk", { id, piece }), {
       passages: found?.passages,
-      context: from.context
+      context: from.context,
+      pick
     })
     toPage("chat:done", { id })
     // A sum or a puzzle gets a second look, with the answer already on
@@ -525,6 +540,8 @@ async function answer(
     // stopped, and drops the message if nothing was.
     if (message(error) === "Cancelled.") toPage("chat:done", { id, stopped: true })
     else toPage("chat:error", { id, error: message(error) })
+  } finally {
+    if (inFlight === flight) inFlight = null
   }
 }
 
@@ -542,7 +559,7 @@ async function secondLook(id: string, question: string): Promise<void> {
 // A question the user typed. It takes priority over an answer to
 // something heard on the call, which is stopped to make way; the user's
 // own earlier question is not, and they are told to wait for it.
-async function ask(text: string): Promise<void> {
+async function ask(text: string, pick?: ModelPick): Promise<void> {
   await stopHeard()
   if (working !== null) {
     toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
@@ -550,7 +567,7 @@ async function ask(text: string): Promise<void> {
   }
   await run("typed", async () => {
     toPage("chat:message", { id: randomUUID(), role: "user", text })
-    await answer(text)
+    await answer(text, {}, pick)
   })
 }
 
@@ -670,7 +687,7 @@ const listener = new Listener(
 //
 // It does not cut off an answer the user asked for themselves by typing or
 // by screenshot. It waits for that to finish and is answered then.
-async function heard(question: string): Promise<void> {
+async function heard(question: string, pick?: ModelPick): Promise<void> {
   // If the earlier question's answer was still being written, this is most
   // likely a follow-up to it ("And what did you learn from it?"), which
   // means nothing alone. Stopping the answer also takes that question out
@@ -688,7 +705,8 @@ async function heard(question: string): Promise<void> {
     if (before && !stillMatters(before)) tellNotAnswered(before)
     waitingQuestion = {
       text: before && stillMatters(before) ? together(before.text, asking) : asking,
-      at: Date.now()
+      at: Date.now(),
+      pick: pick ?? before?.pick
     }
     return
   }
@@ -696,7 +714,7 @@ async function heard(question: string): Promise<void> {
     heardInFlight = asking
     try {
       toPage("chat:message", { id: randomUUID(), role: "user", text: asking, heard: true })
-      await answer(asking)
+      await answer(asking, {}, pick)
     } finally {
       heardInFlight = null
     }
@@ -714,6 +732,94 @@ function answerNow(): void {
   if (!said.text) toPage("chat:notice", "Nothing has been heard yet.")
   else if (said.alreadyAsked && working === "heard") toPage("chat:notice", "That question is already being answered.")
   else void heard(said.text)
+}
+
+// ---------- the model buttons ----------
+
+// A model button (MODEL_PICKS in config.ts): one question asked of the model
+// the user picks, whatever kind of question it is. The question is, in this
+// order: what the user has typed and not sent (`typed`, from the page); what
+// has just been heard and not answered, or is being answered now; the
+// question being answered now, typed or from a screenshot, which is stopped
+// and asked again; or the last question answered, asked again, the new
+// answer taking the earlier one's place.
+async function askWith(key: unknown, typed?: unknown): Promise<void> {
+  const pick = MODEL_PICKS.find((p) => p.key === key)
+  if (!pick) return
+  if (!isGemini(ollama.getModel())) {
+    toPage("chat:notice", "The model buttons ask Gemini. Choose a Gemini model under Models first.")
+    return
+  }
+  if (working === "practice") {
+    toPage("chat:notice", "The model buttons are for the chat. Go back to Chat to use them.")
+    return
+  }
+  if (typeof typed === "string" && typed.trim() && typed.length <= 20000) {
+    await ask(typed.trim(), pick)
+    return
+  }
+  if (listener.getState().on) {
+    const said = listener.recent()
+    // Not yet answered; or being answered now, which heard() stops first.
+    if (said.text && (!said.alreadyAsked || working === "heard")) {
+      await heard(said.text, pick)
+      return
+    }
+  }
+  if (working !== null) {
+    const now = inFlight
+    if (!now && !askingAgain) {
+      toPage("chat:notice", "Still getting ready to answer. Press the model button again in a moment.")
+      return
+    }
+    await stopEverything()
+    if (working !== null) {
+      toPage("chat:notice", "Still answering the last question. Reset the chat to stop it.")
+      return
+    }
+    if (now) {
+      // The same question, with what it came with, as the same kind of work.
+      await run(now.kind, async () => {
+        if (now.kind === "heard") heardInFlight = now.question
+        try {
+          await answer(now.question, now.from, pick)
+        } finally {
+          if (now.kind === "heard") heardInFlight = null
+        }
+      })
+      return
+    }
+  }
+  const question = ollama.lastQuestion()
+  if (question === null) {
+    toPage("chat:notice", "Nothing to ask yet. Type a question, press Listen, or take a screenshot, then press a model button.")
+    return
+  }
+  await run("typed", async () => {
+    askingAgain = true
+    toPage("chat:message", { id: randomUUID(), role: "user", text: `${pick.name}: ${question}` })
+    const id = randomUUID()
+    toPage("chat:message", { id, role: "assistant", text: "", pending: true, forHeard: false })
+    toPage("chat:notice", `Asking ${pick.label}.${(pick.firstWordsMs ?? 0) > 30000 ? " It can take 10 to 20 seconds to start; Reset stops it." : ""}`)
+    try {
+      await ollama.askAgain(pick, (piece) => toPage("chat:chunk", { id, piece }))
+      toPage("chat:done", { id })
+    } catch (error) {
+      if (message(error) === "Cancelled.") toPage("chat:done", { id, stopped: true })
+      else toPage("chat:error", { id, error: message(error) })
+    } finally {
+      askingAgain = false
+    }
+  })
+}
+
+// A model button's shortcut. The press goes by way of the page when there
+// is one, because only the page knows whether a question has been typed and
+// not sent; the page then calls askWith.
+function pickFromKeys(key: string): void {
+  const window = windows.getMainWindow()
+  if (pageReady && window !== null && !window.isDestroyed()) toPage("chat:pick", key)
+  else void askWith(key)
 }
 
 function toggleListening(): void {
@@ -742,6 +848,10 @@ function registerIpc(): void {
 
   ipcMain.handle("chat:reset", () => resetChat())
   ipcMain.handle("chat:think-harder", () => thinkHarder())
+  ipcMain.handle("chat:ask-with", (_event, key: unknown, typed: unknown) => askWith(key, typed))
+  ipcMain.handle("app:picks", () =>
+    MODEL_PICKS.map(({ key, name, label, hint, shortcut }) => ({ key, name, label, hint, shortcut }))
+  )
 
   // Gemini's models are offered only once the user has saved a key.
   const geminiModels = async () =>
@@ -989,6 +1099,9 @@ function registerShortcuts(): void {
       [SHORTCUTS.answerNow, () => answerNow()],
       [SHORTCUTS.resetChat, () => void resetChat()],
       [SHORTCUTS.thinkHarder, () => void thinkHarder()],
+      [SHORTCUTS.pickFast, () => pickFromKeys("fast")],
+      [SHORTCUTS.pickHydrogen, () => pickFromKeys("hydrogen")],
+      [SHORTCUTS.pickNeon, () => pickFromKeys("neon")],
       [SHORTCUTS.quit, () => app.quit()],
       [SHORTCUTS.textBigger, () => stepText(1)],
       [SHORTCUTS.textSmaller, () => stepText(-1)]
@@ -1025,6 +1138,11 @@ function createTray(): void {
       { label: "Answer what was just said", accelerator: SHORTCUTS.answerNow, click: () => answerNow() },
       { label: "Reset chat", accelerator: SHORTCUTS.resetChat, click: () => void resetChat() },
       { label: "Think harder about the last question", accelerator: SHORTCUTS.thinkHarder, click: () => void thinkHarder() },
+      ...MODEL_PICKS.map((pick) => ({
+        label: `Ask ${pick.label} (${pick.name})`,
+        accelerator: SHORTCUTS[pick.shortcut],
+        click: () => pickFromKeys(pick.key)
+      })),
       { type: "separator" },
       { label: "Bigger text", accelerator: SHORTCUTS.textBigger, click: () => stepText(1) },
       { label: "Smaller text", accelerator: SHORTCUTS.textSmaller, click: () => stepText(-1) },

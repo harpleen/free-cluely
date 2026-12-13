@@ -16,6 +16,8 @@ import {
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
   LINK,
+  MODEL_PICKS,
+  type ModelPick,
   NOTES_PROMPT,
   OLLAMA_URL,
   OPENING,
@@ -581,16 +583,25 @@ export class OllamaClient {
     return asked.plain ?? asked.content
   }
 
-  // "Think harder": the last question, exactly as it was sent (notes, screen
-  // text and picture included) and with the chat before it, asked again of
-  // THINK_HARDER's model, which has its own clock for first words and more
-  // room to think. Its answer takes the place of the earlier one, so a
-  // follow-up builds on it. Only Gemini can do this: the model on this Mac
-  // does not stand in, and a failure is said plainly.
+  // "Think harder": the last question asked again of THINK_HARDER's model,
+  // which is the Neon model button on a question already answered.
   async thinkHarder(onChunk: (piece: string) => void): Promise<string> {
+    const neon = MODEL_PICKS.find((p) => p.model === THINK_HARDER.model)
+    if (!neon) throw new Error("Think harder has no model set")
+    return this.askAgain(neon, onChunk)
+  }
+
+  // A model button on a question already answered: the last question, exactly
+  // as it was sent (notes, screen text and picture included) and with the
+  // chat before it, asked again of the model picked, with that pick's clock
+  // for first words and room to think. Its answer takes the place of the
+  // earlier one, so a follow-up builds on it. Only Gemini can do this: the
+  // model on this Mac does not stand in, and a failure is said plainly.
+  async askAgain(pick: ModelPick, onChunk: (piece: string) => void): Promise<string> {
     if (this.controller) throw new Error("Still answering the last question.")
-    if (this.lastQuestion() === null) throw new Error("Nothing has been answered yet, so there is nothing to think harder about.")
-    if (!this.gemini) throw new Error("Think harder needs Gemini, which is not set up")
+    const question = this.lastQuestion()
+    if (question === null) throw new Error("Nothing has been answered yet, so there is nothing to ask again.")
+    if (!this.gemini) throw new Error(`${pick.label} needs Gemini, which is not set up`)
     this.dropSettle()
     this.dropCheck()
     const answered = this.history[this.history.length - 1]
@@ -599,22 +610,22 @@ export class OllamaClient {
     this.askedAt = Date.now()
     try {
       const reply = await this.gemini.stream(
-        THINK_HARDER.model,
+        pick.model,
         this.opened(this.system(), before),
         this.controller.signal,
         onChunk,
         () => onChunk("\n\n*(Cut short: the answer ran too long.)*"),
-        THINK_HARDER.maxTokens,
-        THINK_HARDER.thinking,
+        pick.maxTokens ?? GEMINI_ANSWER_TOKENS,
+        pick.thinking ?? this.gemini.thinkingFor(pick.model, question),
         undefined, // asked as itself
-        THINK_HARDER.firstWordsMs
+        pick.firstWordsMs
       )
       // Reset while it was answering leaves nothing to replace.
       const at = this.history.lastIndexOf(answered)
       if (at >= 0) this.history[at] = { role: "assistant", content: reply }
       return reply
     } catch (error) {
-      if (error instanceof GeminiError) throw new Error(`${THINK_HARDER.label} could not answer: ${error.message}. The earlier answer stands.`)
+      if (error instanceof GeminiError) throw new Error(`${pick.label} could not answer: ${error.message}. The earlier answer stands.`)
       throw error
     } finally {
       this.controller = null
@@ -630,11 +641,14 @@ export class OllamaClient {
   // included. That matters for speed: the next request then begins with
   // this one word for word, and the model reads on from where it stopped.
   // The conversation is kept in bounds by trim() instead.
+  //
+  // `pick` is a model the user chose for this one question (a model button):
+  // it is asked whatever kind of question this is.
   async send(
     text: string,
     image: string | undefined,
     onChunk: (piece: string) => void,
-    extras: { passages?: string; context?: string } = {}
+    extras: { passages?: string; context?: string; pick?: ModelPick } = {}
   ): Promise<string> {
     if (this.controller) {
       throw new Error("Still answering the last question.")
@@ -679,7 +693,11 @@ export class OllamaClient {
         // answer in the chat; the note is not kept as part of the answer,
         // and is not added in practice mode, where Reset would not help.
         () => onChunk("\n\n*(Cut short: the answer ran too long. Ask again, or press Reset first if this keeps happening.)*"),
-        ANSWER_MAX_TOKENS
+        ANSWER_MAX_TOKENS,
+        "chat",
+        undefined, // the usual notice if the model on this Mac stands in
+        true,
+        extras.pick
       )
       this.history.push({ role: "assistant", content: reply })
       this.controller = null
@@ -779,7 +797,9 @@ export class OllamaClient {
     kind: "chat" | "once" | "check" = "chat",
     onStandIn: (why: string, model: string) => void = (why, model) =>
       this.onNotice(`${why}, so ${model} on this Mac is answering instead.`),
-    shown = true
+    shown = true,
+    // A model the user picked for this one question (a model button).
+    pick?: ModelPick
   ): Promise<string> {
     // With no model running on this Mac (an 8 GB Mac runs without Ollama),
     // Gemini writes the program instead: the check is still run here, and the
@@ -803,16 +823,24 @@ export class OllamaClient {
     let thinking: ThinkingLevel | undefined
     // ... and is asked of the model set for its kind (modelByQuestion), if any.
     let askAs: string | undefined
+    // The chosen model's own thinking for this kind of question: what it
+    // answers with if a model asked in its place fails.
+    let usual: ThinkingLevel | undefined
     if (kind === "chat") {
       const last = [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
       const at = last.lastIndexOf("\n\nQuestion: ")
       const question = at < 0 ? last : last.slice(at + "\n\nQuestion: ".length)
-      thinking = this.gemini.thinkingFor(this.model, question)
-      const routed = this.gemini.modelFor(this.model, question)
+      usual = this.gemini.thinkingFor(this.model, question)
+      // A model the user picked is asked whatever kind of question this is,
+      // at the pick's own thinking level if it has one.
+      thinking = pick?.thinking ?? usual
+      const routed = pick ? pick.model : this.gemini.modelFor(this.model, question)
       if (routed !== this.model) askAs = routed
     }
     // Gemini has its own room for an answer: any thinking counts towards it.
-    const ask = (as: string | undefined) =>
+    // A picked model has its own room and its own clock for first words on
+    // the first asking; the chosen model answering in its place has the usual.
+    const ask = (as: string | undefined, first: boolean) =>
       this.gemini!.stream(
         this.model,
         messages,
@@ -822,12 +850,13 @@ export class OllamaClient {
           onChunk(piece)
         },
         onCutShort,
-        GEMINI_ANSWER_TOKENS,
-        thinking,
-        as
+        (first && pick?.maxTokens) || GEMINI_ANSWER_TOKENS,
+        first ? thinking : usual,
+        as,
+        first ? pick?.firstWordsMs : undefined
       )
     try {
-      return await ask(askAs)
+      return await ask(askAs, true)
     } catch (error) {
       if (!(error instanceof GeminiError)) throw error // stopped, for one
       if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)
@@ -838,7 +867,7 @@ export class OllamaClient {
     if (askAs) {
       this.onNotice(`${this.gemini.label(askAs)} did not answer (${why}), so ${this.gemini.label(this.model)} is answering instead.`)
       try {
-        return await ask(undefined)
+        return await ask(undefined, false)
       } catch (error) {
         if (!(error instanceof GeminiError)) throw error
         if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)

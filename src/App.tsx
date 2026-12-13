@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import { plainMaths } from "../electron/plainMaths"
-import type { ChatMessage, ListenState, ModelState, NotesState, Shortcuts, Source } from "./api"
+import type { ChatMessage, ListenState, ModelPickInfo, ModelState, NotesState, Shortcuts, Source } from "./api"
 import Practice from "./Practice"
 
 // "Career/My CV.docx" -> "My CV"
@@ -67,6 +67,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState("")
   const [shortcuts, setShortcuts] = useState<Shortcuts>()
+  const [picks, setPicks] = useState<ModelPickInfo[]>([])
   const [models, setModels] = useState<ModelState>()
   const [showModels, setShowModels] = useState(false)
   const [notes, setNotes] = useState<NotesState>()
@@ -92,12 +93,24 @@ export default function App() {
   const modelName = (name: string) => models?.gemini.find((m) => m.name === name)?.label ?? name
   const listed = models ? [...models.installed, ...models.gemini.map((m) => m.name)] : []
 
+  // A model button, or its shortcut: a question typed and not yet sent goes
+  // to that model; with none, the main process finds the question (what was
+  // just heard, the one being answered, or the last one answered). Read from
+  // the box itself, since a shortcut arrives outside any render.
+  const pickModel = (key: string) => {
+    const box = inputRef.current
+    const typed = box && !box.disabled ? box.value.trim() : ""
+    if (typed) setInput("")
+    window.api.askWith(key, typed || undefined)
+  }
+
   const refreshModels = () => window.api.getModels().then(setModels)
   const refreshNotes = () => window.api.getNotes().then(setNotes)
 
   // Load the shortcuts, models and notes once, and listen for events.
   useEffect(() => {
     window.api.getShortcuts().then(setShortcuts)
+    window.api.getPicks().then(setPicks)
     window.api.getListening().then(setListening)
     window.api.getTextSize().then(setTextSize)
     refreshModels()
@@ -143,7 +156,8 @@ export default function App() {
         refreshNotes()
       }),
       window.api.onListening(setListening),
-      window.api.onTextSize(setTextSize)
+      window.api.onTextSize(setTextSize),
+      window.api.onPick(pickModel)
     ]
     // Notices raised while the page was loading have been held back until
     // there was something here to show them.
@@ -242,16 +256,22 @@ export default function App() {
         <button className={barButton} type="button" title={keys(shortcuts?.resetChat)} onClick={() => window.api.resetChat()}>
           Reset
         </button>
-        {/* The last question asked again of a stronger, slower model. */}
-        <button
-          className={`${barButton} disabled:opacity-40`}
-          type="button"
-          title={`Ask the last question again of a stronger model, which takes 15 to 30 seconds to start (${keys(shortcuts?.thinkHarder)})`}
-          disabled={busy || !messages.some((m) => m.role === "assistant" && !m.pending && !m.failed)}
-          onClick={() => window.api.thinkHarder()}
-        >
-          Think harder
-        </button>
+        {/* The model buttons: this question, asked of the model pressed. */}
+        <span className="shrink-0 flex items-center gap-0.5" data-control="model-picks">
+          {picks.map((pick) => (
+            <button
+              key={pick.key}
+              className={`${barButton} disabled:opacity-40`}
+              type="button"
+              data-pick={pick.key}
+              title={`Ask ${pick.label}, ${pick.hint}. It answers what you have typed, or what was just heard, or the last question again (${keys(shortcuts?.[pick.shortcut])})`}
+              disabled={practising}
+              onClick={() => pickModel(pick.key)}
+            >
+              {pick.name}
+            </button>
+          ))}
+        </span>
         <button
           className={`${barButton} text-red-300 hover:text-red-200`}
           type="button"

@@ -957,3 +957,148 @@ test("Think harder has its own shortcut, which no other action uses", () => {
   const all = Object.values(config.SHORTCUTS)
   assert.equal(new Set(all).size, all.length)
 })
+
+// ---------- the model buttons ----------
+
+const pickOf = (key) => config.MODEL_PICKS.find((p) => p.key === key)
+async function sayWith(client, question, key) {
+  let shown = ""
+  const reply = await client.send(question, undefined, (piece) => (shown += piece), { pick: pickOf(key) })
+  return { reply, shown }
+}
+
+test("a model button asks its model whatever the kind of question, at its own thinking level, and the next question goes back to the app's choice", { timeout: 10000 }, async () => {
+  const { remote, here, client, usage, notices, done } = await setUp({ replies: [{ words: ["395."] }, { words: ["81."] }] })
+  try {
+    assert.equal((await sayWith(client, SUM, "hydrogen")).reply, "395.")
+    client.cancel()
+    await say(client, "What is 18% of 450?")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.equal(spec.modelByQuestion.sum, undefined) // a sum is not sent there by the app itself
+    assert.deepEqual(remote.sent.map((r) => r.body.model), ["gemini-4-hydrogen", MODEL])
+    assert.deepEqual(usage.map((u) => u.model), ["gemini-4-hydrogen", MODEL])
+    assert.deepEqual(remote.sent.map((r) => r.body.generation_config.thinking_level), [pickOf("hydrogen").thinking, spec.byQuestion.sum])
+    assert.equal(remote.sent[0].body.generation_config.max_output_tokens, config.GEMINI_ANSWER_TOKENS)
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("Fast keeps a question with the everyday model that the app would have sent to another", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["About 11,000."] }] })
+  try {
+    await sayWith(client, ESTIMATE, "fast")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.notEqual(spec.modelByQuestion.estimate, MODEL)
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [MODEL])
+    assert.equal(remote.sent[0].body.generation_config.thinking_level, spec.byQuestion.estimate)
+  } finally {
+    done()
+  }
+})
+
+test("Neon picked for a new question has its own room and waits longer for first words", { timeout: 10000 }, async () => {
+  const { remote, client, notices, done } = await setUp({
+    options: { firstWordsMs: 200 },
+    replies: [{ words: ["5413."], quiet: { after: 1, ms: 600 } }]
+  })
+  try {
+    assert.equal((await sayWith(client, HARD, "neon")).reply, "5413.") // 600 ms before its words: too slow for an everyday answer here
+    assert.equal(remote.sent.length, 1)
+    assert.equal(remote.sent[0].body.model, config.THINK_HARDER.model)
+    assert.deepEqual(remote.sent[0].body.generation_config, {
+      thinking_level: config.THINK_HARDER.thinking,
+      thinking_summaries: "none",
+      max_output_tokens: config.THINK_HARDER.maxTokens
+    })
+    assert.equal(notices.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("if the model picked fails before its first words, the everyday model answers at its usual settings and a notice says so", { timeout: 10000 }, async () => {
+  const { remote, here, client, notices, done } = await setUp({ replies: [refused(503, "overloaded"), { words: ["395."] }] })
+  try {
+    assert.equal((await sayWith(client, SUM, "neon")).reply, "395.")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [config.THINK_HARDER.model, MODEL])
+    assert.deepEqual(remote.sent[1].body.generation_config, {
+      thinking_level: spec.byQuestion.sum,
+      thinking_summaries: "none",
+      max_output_tokens: config.GEMINI_ANSWER_TOKENS
+    })
+    assert.equal(here.sent.length, 0)
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /^Gemini 4 Neon did not answer \(.+\), so Gemini 3\.5 Flash-Lite is answering instead\.$/)
+  } finally {
+    done()
+  }
+})
+
+test("a model button on a question already answered asks it again of that model, and its answer takes the earlier one's place", { timeout: 10000 }, async () => {
+  const { remote, here, client, done } = await setUp({ replies: [{ words: ["3896."] }, { words: ["5413."] }, { words: ["Because."] }] })
+  try {
+    await say(client, HARD)
+    let shown = ""
+    assert.equal(await client.askAgain(pickOf("hydrogen"), (piece) => (shown += piece)), "5413.")
+    assert.equal(shown, "5413.")
+    const [first, again] = remote.sent.map((r) => r.body)
+    assert.equal(first.model, MODEL)
+    assert.equal(again.model, "gemini-4-hydrogen")
+    assert.deepEqual(again.input, first.input) // the same question, as it was sent, with the same chat before it
+    assert.deepEqual(again.generation_config, {
+      thinking_level: "low",
+      thinking_summaries: "none",
+      max_output_tokens: config.GEMINI_ANSWER_TOKENS
+    })
+    await say(client, "Why?")
+    const texts = remote.sent[2].body.input.filter((s) => s.type === "model_output").map((s) => s.content[0].text)
+    assert.ok(texts.includes("5413."))
+    assert.ok(!texts.includes("3896."))
+    assert.equal(remote.sent[2].body.model, MODEL) // the app's own choice again
+    assert.equal(here.sent.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test("Fast on a question already answered asks the everyday model, at its level for that kind of question", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["About 15,000."] }, { words: ["About 11,000."] }] })
+  try {
+    await say(client, ESTIMATE) // sent by the app to the model set for estimates
+    assert.equal(await client.askAgain(pickOf("fast"), () => {}), "About 11,000.")
+    const spec = config.GEMINI_MODELS[MODEL]
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [spec.modelByQuestion.estimate, MODEL])
+    assert.equal(remote.sent[1].body.generation_config.thinking_level, spec.byQuestion.estimate)
+    assert.equal(remote.sent[1].body.generation_config.max_output_tokens, config.GEMINI_ANSWER_TOKENS)
+  } finally {
+    done()
+  }
+})
+
+test("a model button on a question already answered that fails keeps the earlier answer, and the Mac's model does not stand in", { timeout: 10000 }, async () => {
+  const { remote, here, client, done } = await setUp({ replies: [{ words: ["3896."] }, refused(500, "busy"), { words: ["Fine."] }] })
+  try {
+    await say(client, HARD)
+    await assert.rejects(client.askAgain(pickOf("hydrogen"), () => {}), /^Error: Gemini 4 Hydrogen could not answer: .*The earlier answer stands\.$/)
+    assert.equal(here.sent.length, 0)
+    assert.equal(client.lastQuestion(), HARD)
+    await say(client, "And?")
+    const texts = remote.sent[2].body.input.filter((s) => s.type === "model_output").map((s) => s.content[0].text)
+    assert.ok(texts.includes("3896."))
+  } finally {
+    done()
+  }
+})
+
+test("there is a button for each of three models, each with a shortcut of its own", () => {
+  assert.deepEqual(config.MODEL_PICKS.map((p) => p.key), ["fast", "hydrogen", "neon"])
+  assert.deepEqual(config.MODEL_PICKS.map((p) => p.model), ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon"])
+  assert.deepEqual(config.MODEL_PICKS.map((p) => config.SHORTCUTS[p.shortcut]), ["Control+Alt+1", "Control+Alt+2", "Control+Alt+3"])
+  const all = Object.values(config.SHORTCUTS)
+  assert.equal(new Set(all).size, all.length)
+  assert.ok(isGemini(config.MODEL_PICKS[0].model)) // Fast is the everyday model itself
+})
