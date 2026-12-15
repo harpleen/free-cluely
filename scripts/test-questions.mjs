@@ -491,7 +491,7 @@ test("each kind of question is told apart for the thinking Gemini is given", () 
   assert.equal(thinkingKind("A bag has 4 red and 6 blue balls. What is the probability of drawing two red without replacement?"), "sum")
   assert.equal(thinkingKind("Tell me about a time you disagreed with your manager."), "person")
   assert.equal(thinkingKind("Why do you want to work on a trading desk?"), "person")
-  assert.equal(thinkingKind("What is a capacity market?"), "other")
+  assert.equal(thinkingKind("What is contango?"), "other")
   assert.equal(thinkingKind("Explain the difference between a forward and a future."), "other")
 })
 
@@ -505,8 +505,8 @@ test("reasoning about power and gas markets is told apart from sums, definitions
   energy("Why would a gas curve flip from contango to backwardation in a cold winter?")
   energy("A 50 MW battery is full and evening prices are expected to spike. Should it discharge now or wait?")
   // A definition with no scenario stays with the explanations.
-  not("What is the spark spread?", "other")
-  not("What is a capacity market?", "other")
+  not("What is contango?", "other")
+  not("What is a forward contract?", "other")
   // A plain trade in megawatt hours stays a sum.
   not("You buy 300 megawatt hours at £61 and sell at £58. What is your profit or loss?", "sum")
   not("You buy 50 therms of gas at 70 pence a therm and sell at 76 pence. What is your profit?", "sum")
@@ -515,4 +515,26 @@ test("reasoning about power and gas markets is told apart from sums, definitions
   not("Describe a time you managed risk on a gas position.", "person")
   // Estimates keep their own kind (and their own model).
   not("Roughly how much electricity does Spain use in a year? Give me a range in TWh.", "estimate")
+})
+
+test("a question naming the GB electricity market goes to the energy route, even a plain definition (2.2.0)", () => {
+  // Made up for 2.2.0, none from a test bank. 2.1.2 sent such definitions to
+  // Flash-Lite, so the stage 3 notes questions split between two models.
+  const energy = (q) => assert.equal(thinkingKind(q), "energy", q)
+  const not = (q, kind) => assert.equal(thinkingKind(q), kind, q)
+  energy("What does Elexon do?")
+  energy("Explain Gate Closure in one sentence.")
+  energy("Who pays when a supplier ends up short in a settlement period?")
+  energy("What is the Net Imbalance Volume?")
+  energy("Why might an interconnector flow from France into Great Britain?")
+  energy("How is the imbalance price built up?")
+  // Sums, probability and sequences keep their kind.
+  not("What is 18% of 450?", "sum")
+  not("What comes next: 3, 9, 27, 81?", "sum")
+  not("A bag has 4 red and 6 blue balls. What is the probability of drawing two red without replacement?", "sum")
+  // A bid or an offer alone is a quote, not the GB market.
+  not("You quote a bid of 99 and an offer of 101 on 20 lots. Someone hits your bid. What is your position?", "sum")
+  // About the person, even in the market's words.
+  not("Tell me about a time you worked with the system operator on a project.", "person")
+  not("Why do you want to work in electricity trading?", "person")
 })

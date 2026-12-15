@@ -23,6 +23,7 @@ import {
   OPENING,
   SYSTEM_PROMPT,
   GEMINI_ANSWER_TOKENS,
+  FALLBACK_NOTE,
   THINK_HARDER,
   type ThinkingLevel,
   VOICE_INTRO
@@ -826,6 +827,8 @@ export class OllamaClient {
     // The chosen model's own thinking for this kind of question: what it
     // answers with if a model asked in its place fails.
     let usual: ThinkingLevel | undefined
+    // ... with its own clock for first words, if its kind has one.
+    let routeFirstMs: number | undefined
     if (kind === "chat") {
       const last = [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
       const at = last.lastIndexOf("\n\nQuestion: ")
@@ -836,6 +839,7 @@ export class OllamaClient {
       thinking = pick?.thinking ?? usual
       const routed = pick ? pick.model : this.gemini.modelFor(this.model, question)
       if (routed !== this.model) askAs = routed
+      if (askAs && !pick) routeFirstMs = this.gemini.firstWordsFor(this.model, question)
     }
     // Gemini has its own room for an answer: any thinking counts towards it.
     // A picked model has its own room and its own clock for first words on
@@ -853,7 +857,7 @@ export class OllamaClient {
         (first && pick?.maxTokens) || GEMINI_ANSWER_TOKENS,
         first ? thinking : usual,
         as,
-        first ? pick?.firstWordsMs : undefined
+        first ? (pick?.firstWordsMs ?? routeFirstMs) : undefined
       )
     try {
       return await ask(askAs, true)
@@ -867,7 +871,13 @@ export class OllamaClient {
     if (askAs) {
       this.onNotice(`${this.gemini.label(askAs)} did not answer (${why}), so ${this.gemini.label(this.model)} is answering instead.`)
       try {
-        return await ask(undefined, false)
+        // Said under the answer in the window too (not kept in the conversation,
+        // like the cut-short note), so an answer is never taken for the routed
+        // model's (15 Dec 2026).
+        const reply = await ask(undefined, false)
+        const note = FALLBACK_NOTE.replace("{model}", this.gemini.label(this.model)).replace("{routed}", this.gemini.label(askAs))
+        onChunk(note)
+        return reply
       } catch (error) {
         if (!(error instanceof GeminiError)) throw error
         if (begun) throw new Error(`${error.message}, part-way through. Ask again.`)

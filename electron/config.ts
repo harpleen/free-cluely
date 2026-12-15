@@ -235,7 +235,24 @@ export interface GeminiModel {
   // Another Gemini model asked instead for some kinds of question asked in
   // the chat (at the thinking level byQuestion gives that kind).
   modelByQuestion?: Partial<Record<QuestionKind, string>>
+  // How long the model set for a kind of question (modelByQuestion) may take
+  // to put up its first words before the chosen model answers instead;
+  // GEMINI_FIRST_WORDS_MS for the rest.
+  firstWordsByQuestion?: Partial<Record<QuestionKind, number>>
 }
+
+// Questions on the Great Britain electricity market, as the Elexon reading for
+// the stage 3 interview names it (Elexon, NESO, Gate Closure, imbalance,
+// Settlement Periods, and the rest: GB_MARKET_TERMS in questions.ts), go on
+// the energy route below even when they ask for no reasoning: on 15 Dec 2026
+// 2.1.2 sent only 19 of 40 stage 3 test questions there, and definitions and
+// walk-throughs to Flash-Lite. Sums and probability are not affected (none of
+// the 40 held quant questions moved). false puts back 2.1.2's routing.
+export const GB_MARKET_TERMS_ROUTE = true
+
+// Put at the end of an answer written by the chosen model because the model
+// set for that kind of question did not answer (too slow, or an error).
+export const FALLBACK_NOTE = "\n\n*(Answered by {model}: {routed} did not answer.)*"
 
 // The Gemini models offered under Models once a key is saved. Only the model
 // chosen is ever asked.

@@ -168,6 +168,12 @@ export class Gemini {
     return this.settings(model).modelByQuestion?.[thinkingKind(question)] ?? model
   }
 
+  // How long the model set for this kind of question may take to put up its
+  // first words (firstWordsByQuestion), if it has a limit of its own.
+  firstWordsFor(model: string, question: string): number | undefined {
+    return this.settings(model).firstWordsByQuestion?.[thinkingKind(question)]
+  }
+
   // The request for a conversation laid out as the local model takes it:
   // the system prompt first, then the turns. Nothing is stored at Google
   // (store: false). No temperature: Google advises leaving Gemini 3 models

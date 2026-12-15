@@ -7,7 +7,7 @@
 // without one are deliberately narrow, because a statement mistaken for a
 // question starts an answer nobody asked for.
 
-import { PERSONAL_QUESTION, type QuestionKind } from "./config"
+import { GB_MARKET_TERMS_ROUTE, PERSONAL_QUESTION, type QuestionKind } from "./config"
 
 // Words an interviewer puts in front of a question without changing it:
 // "So, ...", "Great, thanks. And ...", "OK, next, ...", "Hi, ...".
@@ -373,6 +373,19 @@ export function asksEnergyReasoning(text: string): boolean {
   return figuresIn(text) >= 1 || ENERGY_REASONING.test(text)
 }
 
+// The terms of the Great Britain trading and settlement arrangements, as the
+// Elexon reading names them (see GB_MARKET_TERMS_ROUTE in config.ts). Market
+// terms only: no units, and not "bid" or "offer" on their own, which a quote
+// in a market-making sum also has; "cash out" only as a price, since a game
+// in a puzzle may be cashed out.
+const GB_MARKET_TERMS =
+  /\b(?:elexon|neso|national grid|system operator|balancing (?:mechanism|services?|and settlement code)|bsc|bsad|stor|short term operating reserve|gate closure|submission deadline|settlement (?:periods?|runs?|period)|imbalance(?: prices?| volumes?| settlement)?|net imbalance volume|niv(?: tagging)?|cash[- ]out prices?|electricity (?:is |gets )?traded|(?:electricity|power) trading|trad(?:e|es|ed|ing) electricity|system (?:is|was|turns out|ends up) (?:short|long)|prices? (?:go|goes|going|went|turn|turns) negative|the half[- ]hour (?:ends|starts|begins)|(?:final )?physical notifications?|fpns?|bid[- ]offer (?:acceptances?|pairs?)|bm units?|balancing actions?|credit cover|bmrs|cva|sva|profile (?:class(?:es)?|coefficients?)|profiling|gsp(?: group)?|grid supply points?|correction factor|reconciliation runs?|non[- ]physical traders?|interconnectors?|embedded generation|transmission (?:system|network)|distribution networks?|value of lost load|loss of load probability|reserve scarcity price|replacement price|price adjuster|(?:buy|sell) price adjuster|capacity market|negative (?:power )?prices?|wholesale (?:power |electricity )?market|power exchange|baseload and shape|over the counter|merit order|spark spreads?|day[- ]ahead (?:auction|market|price)s?|intraday (?:market|trading))\b/i
+// A question that names the GB market and is not about the person.
+export function namesGbMarket(text: string): boolean {
+  if (!GB_MARKET_TERMS.test(text)) return false
+  return !(WRITE_CODE.test(text) || ABOUT_THEM.test(text) || THEIR_RECORD.test(text) || THEIR_PAST.test(text) || THEIR_STORY.test(text))
+}
+
 // What kind of question it is, for the thinking a Gemini model is given (see
 // byQuestion in config.ts): an estimate; reasoning about power and gas
 // markets (asksEnergyReasoning); a sum or puzzle with figures to work from
@@ -381,6 +394,7 @@ export function asksEnergyReasoning(text: string): boolean {
 export function thinkingKind(text: string): QuestionKind {
   if (ESTIMATE.test(text) && !SUM_WRITTEN_OUT.test(text)) return "estimate"
   if (asksEnergyReasoning(text)) return "energy"
+  if (GB_MARKET_TERMS_ROUTE && namesGbMarket(text)) return "energy"
   if (wantsCheck(text)) return "sum"
   if (PERSONAL_QUESTION.test(text) || asksAboutPerson(text)) return "person"
   return "other"

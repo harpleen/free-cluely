@@ -202,7 +202,7 @@ test("Gemini is asked in the shape the Interactions API takes, and nothing goes 
 test("a definition or an estimate is given more thinking than a sum", { timeout: 10000 }, async () => {
   const { remote, client, done } = await setUp({ replies: [{ words: ["A market."] }, { words: ["About 15,000."] }, { words: ["81."] }] })
   try {
-    await say(client, "What is a capacity market?")
+    await say(client, "What is contango?")
     client.cancel()
     await say(client, "Roughly how many petrol stations are there in France? Give me a range.")
     client.cancel()
@@ -254,12 +254,14 @@ test("market reasoning about power and gas is asked of the model set for it, at 
 test("if the model set for market reasoning fails before its first words, the chosen model answers, and the Mac's model is not asked", { timeout: 10000 }, async () => {
   const { remote, here, client, notices, done } = await setUp({ replies: [refused(503, "overloaded"), { words: ["They fall."] }] })
   try {
-    const { reply } = await say(client, ENERGY)
+    const { reply, shown } = await say(client, ENERGY)
     assert.equal(reply, "They fall.")
     assert.deepEqual(remote.sent.map((r) => r.body.model), [config.GEMINI_MODELS[MODEL].modelByQuestion.energy, MODEL])
     assert.equal(here.sent.length, 0)
     assert.equal(notices.length, 1)
     assert.match(notices[0], /^Gemini 4 Hydrogen did not answer \(.+\), so Gemini 3\.5 Flash-Lite is answering instead\.$/)
+    // 2.2.0: said under the answer too, and not kept as part of it.
+    assert.equal(shown, "They fall.\n\n*(Answered by Gemini 3.5 Flash-Lite: Gemini 4 Hydrogen did not answer.)*")
   } finally {
     done()
   }
