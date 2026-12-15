@@ -112,8 +112,8 @@ export const VOICE_MAX_CHARS = ROOMY ? 12000 : 4000
 // The same, while a Gemini model is chosen (15 Dec 2026). The figures above
 // are set by the memory of the model on this Mac; Gemini holds far more, so
 // a long pinned note can go whole with every question instead of being
-// searched. The stage 3 notes (about 43,500 characters) and the other pinned
-// notes come to about 62,000. The model on this Mac, when it stands in, is
+// searched. The stage 3 notes (11 files, about 24,700 characters as sent)
+// and the other pinned notes come to about 43,500. The model on this Mac, when it stands in, is
 // still given only what fits PINNED_MAX_CHARS. Set this to PINNED_MAX_CHARS
 // to put back 2.1.2's behaviour.
 export const PINNED_MAX_CHARS_GEMINI = 70000
