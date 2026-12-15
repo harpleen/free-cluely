@@ -125,6 +125,20 @@ test("the pinned notes go without suggested lessons, and the voice file without 
   assert.equal(isExampleHeading("Voice > Examples"), true)
 })
 
+test("with Gemini's cap the long pinned notes go whole, and a copy cut to the cap of the model on this Mac is kept for it (2.2.0)", () => {
+  const config = require(path.join(root, "dist-electron/config.js"))
+  const long = "# Notes\n\n" + "The imbalance price is worked out by Elexon. ".repeat(Math.ceil(config.PINNED_MAX_CHARS / 45) + 50)
+  const notes = indexOf({ "Career/stories.md": STORY, "Work/long.md": long })
+  const files = { pinned: ["Career/stories.md", "Work/long.md"], voice: [] }
+  const local = fixedNotes(notes, files)
+  assert.ok(!local.pinned.includes("--- long ---"), "a note over the cap was sent whole")
+  assert.equal(local.pinnedLocal, undefined)
+  const gemini = fixedNotes(notes, { ...files, cap: config.PINNED_MAX_CHARS_GEMINI })
+  assert.ok(gemini.pinned.includes("--- long ---"))
+  assert.ok(gemini.pinned.includes("Sold 40 bikes in a month."))
+  assert.equal(gemini.pinnedLocal, local.pinned)
+})
+
 test("with no model on this Mac to index it (Ollama stopped), the voice file is still sent, and indexed again next time", async () => {
   const vault = fs.mkdtempSync(path.join(os.tmpdir(), "fc-vault-"))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-index-"))

@@ -12,6 +12,7 @@ import {
   CHECK_TEMPERATURE,
   CHECK_TOKENS,
   CONTEXT_TOKENS,
+  GEMINI_CONTEXT_TOKENS,
   DEFAULT_MODEL,
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
@@ -88,6 +89,9 @@ type WireMessage = ChatMessage | { role: "system"; content: string }
 export interface FixedNotes {
   voice?: string
   pinned?: string
+  // The pinned notes cut to what the model on this Mac holds, when the ones
+  // above are cut to Gemini's larger cap (see PINNED_MAX_CHARS_GEMINI).
+  pinnedLocal?: string
   any: boolean
 }
 
@@ -420,12 +424,12 @@ export class OllamaClient {
 
   // The fixed start of every chat request: rules, then how the user
   // speaks, then their pinned notes.
-  private system(fixed: FixedNotes = this.fixed): string {
+  private system(fixed: FixedNotes = this.fixed, local = false): string {
     if (!fixed.any) return SYSTEM_PROMPT
     return [
       NOTES_PROMPT.replace("{today}", this.today),
       fixed.voice ? `${VOICE_INTRO}\n\n${fixed.voice}` : "",
-      fixed.pinned ?? ""
+      (local && fixed.pinnedLocal !== undefined ? fixed.pinnedLocal : fixed.pinned) ?? ""
     ]
       .filter(Boolean)
       .join("\n\n")
@@ -452,7 +456,7 @@ export class OllamaClient {
   // question arrives. Reading it takes a few seconds (around 20 on an 8 GB
   // M1); done here, that wait is not added to an answer.
   async warm(): Promise<void> {
-    await this.warmSystem(this.system())
+    await this.warmSystem(this.system(this.fixed, true))
   }
 
   // The same, for any fixed system prompt (practice mode has its own). Only
@@ -715,6 +719,18 @@ export class OllamaClient {
     }
   }
 
+  // A chat request made for Gemini, as the model on this Mac standing in can
+  // take it (15 Dec 2026): the pinned notes cut to its own cap, and, if the
+  // whole is still more than it holds, only the question being asked, as
+  // trim leaves it when nothing earlier fits. Anything else goes as it is.
+  private forLocal(messages: WireMessage[]): WireMessage[] {
+    if (this.fixed.pinnedLocal === undefined || messages[0]?.role !== "system" || messages[0].content !== this.system()) return messages
+    const local: WireMessage[] = [{ role: "system", content: this.system(this.fixed, true) }, ...messages.slice(1)]
+    const size = local.reduce((sum, m) => sum + m.content.length, 0)
+    if (size <= (CONTEXT_TOKENS - ANSWER_TOKENS) * CHARS_PER_TOKEN || local.length <= 4) return local
+    return [...local.slice(0, 3), local[local.length - 1]]
+  }
+
   // Cuts the conversation back before a new turn, when it has grown past
   // HISTORY_MAX_EXCHANGES or would no longer fit in the model's memory
   // with the new turn (`incoming` is the size of the fixed text plus that
@@ -730,7 +746,7 @@ export class OllamaClient {
   private trim(incoming: number): void {
     const size = (messages: StoredMessage[]) =>
       messages.reduce((sum, m) => sum + m.content.length + (m.images ? IMAGE_CHARS : 0), 0)
-    const room = (CONTEXT_TOKENS - ANSWER_TOKENS) * CHARS_PER_TOKEN - incoming
+    const room = ((isGemini(this.model) ? GEMINI_CONTEXT_TOKENS : CONTEXT_TOKENS) - ANSWER_TOKENS) * CHARS_PER_TOKEN - incoming
     if (this.history.length >= HISTORY_MAX_EXCHANGES * 2 || size(this.history) > room) {
       this.history = this.history
         .slice(-HISTORY_KEEP_EXCHANGES * 2)
@@ -899,7 +915,7 @@ export class OllamaClient {
     }
     try {
       const reply = await this.askOllama(
-        messages,
+        this.forLocal(messages),
         temperature,
         signal,
         (piece) => {

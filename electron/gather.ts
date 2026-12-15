@@ -18,6 +18,9 @@ export interface Source {
 export interface NoteFiles {
   pinned: string[] // sent in full with every request
   voice: string[] // how the user speaks: rules for wording, never facts
+  // The most the pinned files may take: PINNED_MAX_CHARS unless a Gemini model
+  // is chosen (PINNED_MAX_CHARS_GEMINI). Set by main.noteFiles.
+  cap?: number
 }
 
 // What one question adds to the fixed notes: the passages found for it,
@@ -68,14 +71,14 @@ export function withoutDrafts(text: string): string {
 // too long to fit with the others is not among them; it is searched
 // instead.
 export function pinnedSent(notes: NotesIndex, files: NoteFiles): string[] {
-  return notes.pinnedText(files.pinned, PINNED_MAX_CHARS).map((p) => p.file)
+  return notes.pinnedText(files.pinned, files.cap ?? PINNED_MAX_CHARS).map((p) => p.file)
 }
 
 // Pinned and voice files that are too long to send whole, for telling the
 // user.
 export function leftOut(notes: NotesIndex, files: NoteFiles): { pinned: string[]; voice: string[] } {
   return {
-    pinned: notes.tooLong(files.pinned, PINNED_MAX_CHARS),
+    pinned: notes.tooLong(files.pinned, files.cap ?? PINNED_MAX_CHARS),
     voice: notes.tooLong(files.voice, VOICE_MAX_CHARS, isExampleHeading)
   }
 }
@@ -84,14 +87,19 @@ export function leftOut(notes: NotesIndex, files: NoteFiles): { pinned: string[]
 // without their worked examples, and the pinned file(s), with the fields
 // that record nothing yet said to record nothing.
 export function fixedNotes(notes: NotesIndex, files: NoteFiles): FixedNotes {
-  const whole = notes.pinnedText(files.pinned, PINNED_MAX_CHARS)
+  const whole = notes.pinnedText(files.pinned, files.cap ?? PINNED_MAX_CHARS)
   const style = notes.pinnedText(files.voice, VOICE_MAX_CHARS, isExampleHeading)
+  const block = (parts: { file: string; text: string }[]) =>
+    parts.length
+      ? "The user's pinned notes:\n\n" + parts.map((p) => `--- ${title(p.file)} ---\n${withoutDrafts(p.text)}`).join("\n\n")
+      : undefined
+  // With Gemini's larger cap, the model on this Mac still gets only what fits
+  // its own (used when it stands in, and to read the notes ahead).
+  const local = files.cap !== undefined && files.cap > PINNED_MAX_CHARS ? notes.pinnedText(files.pinned, PINNED_MAX_CHARS) : null
   return {
     voice: style.length ? style.map((s) => s.text).join("\n\n") : undefined,
-    pinned: whole.length
-      ? "The user's pinned notes:\n\n" +
-        whole.map((p) => `--- ${title(p.file)} ---\n${withoutDrafts(p.text)}`).join("\n\n")
-      : undefined,
+    pinned: block(whole),
+    ...(local ? { pinnedLocal: block(local) ?? "" } : {}),
     // A Voice or pinned file kept as text only (not searchable) still counts.
     any: notes.stats().chunks > 0 || whole.length > 0 || style.length > 0
   }

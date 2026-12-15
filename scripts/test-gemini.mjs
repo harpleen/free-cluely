@@ -388,6 +388,34 @@ for (const [what, reply, why] of failures) {
   })
 }
 
+test("the model on this Mac, standing in, is sent the pinned notes cut to its own cap, not Gemini's (2.2.0)", { timeout: 10000 }, async () => {
+  const { remote, here, client, done } = await setUp({ replies: [refused(503, "overloaded")], local: [["From ", "this Mac."]], options: { firstWordsMs: 300 } })
+  try {
+    client.setFixed({ any: true, pinned: "The user's pinned notes:\n\nWHOLE NOTE FOR GEMINI", pinnedLocal: "The user's pinned notes:\n\nCUT FOR THIS MAC" })
+    const { reply } = await say(client, "What did you study?")
+    assert.equal(reply, "From this Mac.")
+    assert.ok(JSON.stringify(remote.sent[0].body).includes("WHOLE NOTE FOR GEMINI"))
+    const local = JSON.stringify(here.sent[0].messages)
+    assert.ok(local.includes("CUT FOR THIS MAC"))
+    assert.ok(!local.includes("WHOLE NOTE FOR GEMINI"))
+  } finally {
+    done()
+  }
+})
+
+test("beside a long pinned note, Gemini still gets the last exchange with a follow-up (2.2.0)", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["Gate Closure is one hour before."] }, { words: ["It is one hour."] }] })
+  try {
+    const long = "Elexon works out the imbalance price. ".repeat(Math.ceil((config.CONTEXT_TOKENS * 3.5) / 38))
+    client.setFixed({ any: true, pinned: `The user's pinned notes:\n\n${long}` })
+    await say(client, "What is Gate Closure?")
+    await say(client, "Are you sure it is not half an hour?")
+    assert.ok(JSON.stringify(remote.sent[1].body).includes("What is Gate Closure?"), "the first exchange was dropped")
+  } finally {
+    done()
+  }
+})
+
 test("a refused key is read again for the next question", { timeout: 10000 }, async () => {
   const remote = await google([refused(403, "no"), { words: ["Yes."] }])
   const here = ollama([["Here."]])

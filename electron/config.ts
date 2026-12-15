@@ -109,6 +109,20 @@ export const CHECK_PROMPT = `You work out the answer to a question by writing a 
 export const PINNED_MAX_CHARS = ROOMY ? 28000 : 8000
 export const VOICE_MAX_CHARS = ROOMY ? 12000 : 4000
 
+// The same, while a Gemini model is chosen (15 Dec 2026). The figures above
+// are set by the memory of the model on this Mac; Gemini holds far more, so
+// a long pinned note can go whole with every question instead of being
+// searched. The stage 3 notes (about 43,500 characters) and the other pinned
+// notes come to about 62,000. The model on this Mac, when it stands in, is
+// still given only what fits PINNED_MAX_CHARS. Set this to PINNED_MAX_CHARS
+// to put back 2.1.2's behaviour.
+export const PINNED_MAX_CHARS_GEMINI = 70000
+
+// How many tokens a Gemini model is taken to hold, for how much of the
+// conversation goes with a new question (OllamaClient.trim). Far below what
+// Google allows; it only has to leave room for the pinned notes above.
+export const GEMINI_CONTEXT_TOKENS = 100000
+
 // The conversation sent with a new question grows to this many exchanges
 // (a question and its answer), then is cut back to the most recent few.
 // It is cut sooner if it would not fit in the model's memory with room

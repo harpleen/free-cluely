@@ -14,6 +14,7 @@ import {
   MODEL_PICKS,
   type ModelPick,
   PINNED_MAX_CHARS,
+  PINNED_MAX_CHARS_GEMINI,
   SCREEN_CONTEXT,
   SCREEN_PICTURE_NOTE,
   SCREEN_QUESTION,
@@ -67,7 +68,9 @@ windows.onSizeChosen = (size) => {
 
 // The files marked Pin and Voice in the Notes panel. What is read from them
 // for a question is worked out in gather.ts.
-const noteFiles = () => ({ pinned: settings.pinned, voice: settings.voice })
+// Gemini takes more of the pinned notes whole than the model on this Mac
+// (PINNED_MAX_CHARS_GEMINI, 15 Dec 2026).
+const noteFiles = () => ({ pinned: settings.pinned, voice: settings.voice, cap: isGemini(settings.model) ? PINNED_MAX_CHARS_GEMINI : PINNED_MAX_CHARS })
 
 const practice = new Practice(
   ollama,
@@ -294,7 +297,7 @@ function tellLeftOut(): void {
   for (const file of out.pinned) {
     toPage(
       "chat:notice",
-      `"${title(file)}" is pinned but too long to send whole alongside the other pinned notes (they may take ${PINNED_MAX_CHARS.toLocaleString("en-GB")} characters between them). It is being searched instead. Unpin another file, or pin a shorter one.`
+      `"${title(file)}" is pinned but too long to send whole alongside the other pinned notes (they may take ${noteFiles().cap.toLocaleString("en-GB")} characters between them). It is being searched instead. Unpin another file, or pin a shorter one.`
     )
   }
   for (const file of out.voice) {
