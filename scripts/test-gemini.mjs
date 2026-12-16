@@ -1157,3 +1157,22 @@ test("there is a button for each of three models, each with a shortcut of its ow
   assert.equal(new Set(all).size, all.length)
   assert.ok(isGemini(config.MODEL_PICKS[0].model)) // Fast is the everyday model itself
 })
+
+test("an energy-route question gets the two answer-form rules after the notes; other questions and follow-ups do not (2.2.1)", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["NESO balances the system."] }, { words: ["Yes."] }, { words: ["Four."] }] })
+  const form = config.ENERGY_ANSWER_FORM
+  try {
+    client.setFixed({ any: true, pinned: "The user's pinned notes:\n\nPINNED" })
+    await say(client, "What does NESO do?")
+    const first = JSON.stringify(remote.sent[0].body)
+    assert.ok(first.includes(JSON.stringify(form).slice(1, 80)), "the rules were not sent")
+    // After the notes, so the start of the prompt is the same as for any question.
+    assert.ok(first.indexOf("PINNED") < first.indexOf(JSON.stringify(form).slice(1, 40)))
+    await say(client, "Are you sure?")
+    assert.ok(!JSON.stringify(remote.sent[1].body).includes(JSON.stringify(form).slice(1, 80)))
+    await say(client, "What is two plus two?")
+    assert.ok(!JSON.stringify(remote.sent[2].body).includes(JSON.stringify(form).slice(1, 80)))
+  } finally {
+    done()
+  }
+})

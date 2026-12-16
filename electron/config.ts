@@ -269,6 +269,18 @@ export interface GeminiModel {
 // the 40 held quant questions moved). false puts back 2.1.2's routing.
 export const GB_MARKET_TERMS_ROUTE = true
 
+// Two rules on the form of an answer, for a question on the energy route only
+// (thinkingKind "energy", while a Gemini model is chosen), added after the
+// rest of the prompt for that question alone. From Daniel's read-aloud of
+// 2.2.0 (16 Dec 2026): he had to re-form the supplier sum, given as bare
+// lines of symbols, and a "who is" answer that opened on "either ... or";
+// the clean spark spread answer, steps as sentences naming the quantities,
+// he said straight. The default route for quick sums and probability keeps
+// the rules above.
+export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Two rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
+- A sum: write every step as a sentence that says what the numbers are and why the step is taken, then the arithmetic. No bare lines of symbols, and no figure before the working. For example: "I bought 240 megawatt-hours and my customers used 252, so I'm short by the difference, which is 12. Being short means I buy those 12 from the system at the imbalance price. 12 times £135 is £1,620. So I pay £1,620."
+- A "what is" or "who is" question: open with one direct sentence that says what the thing is, not an "either ... or". Then at most two more sentences, on the point an interviewer would ask next. For example, asked what people mean by National Grid: "National Grid Electricity Transmission owns the high-voltage transmission network across England and Wales. People also use the name for the system operator, but NESO has done that job since October 2024."`
+
 // Put at the end of an answer written by the chosen model because the model
 // set for that kind of question did not answer (too slow, or an error).
 export const FALLBACK_NOTE = "\n\n*(Answered by {model}: {routed} did not answer.)*"

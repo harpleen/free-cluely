@@ -15,6 +15,7 @@ import {
   CONTEXT_TOKENS,
   GEMINI_CONTEXT_TOKENS,
   DEFAULT_MODEL,
+  ENERGY_ANSWER_FORM,
   HISTORY_KEEP_EXCHANGES,
   HISTORY_MAX_EXCHANGES,
   LINK,
@@ -31,7 +32,7 @@ import {
   VOICE_INTRO
 } from "./config"
 import { type Gemini, GeminiError, isGemini } from "./Gemini"
-import { leansOnEarlier, opensAsFollowUp, picksUpEarlier, wantsCheck } from "./questions"
+import { leansOnEarlier, opensAsFollowUp, picksUpEarlier, thinkingKind, wantsCheck } from "./questions"
 
 // How long Ollama keeps the model in memory after a request. Its default
 // is five minutes; a practice session has longer pauses than that, and a
@@ -686,7 +687,11 @@ export class OllamaClient {
     // Noted before the conversation is cut back, which may take every earlier turn.
     turn.followsOn = this.history.length > 0
     turn.afterScreen = this.history.some((m) => m.screen)
-    const system = this.system()
+    // A question on the energy route gets ENERGY_ANSWER_FORM after the rest of
+    // the prompt, for that question alone: the notes before it stay the same
+    // from question to question, so Gemini can still reuse its reading of them.
+    const energy = isGemini(this.model) && thinkingKind(text) === "energy"
+    const system = energy ? `${this.system()}\n\n${ENERGY_ANSWER_FORM}` : this.system()
     this.trim(system.length + turn.content.length + (image ? IMAGE_CHARS : 0))
     this.history.push(turn)
 
