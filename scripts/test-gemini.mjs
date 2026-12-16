@@ -588,6 +588,7 @@ test("a stop before Gemini's first words is not answered by the model on this Ma
 test("the program that checks a sum is written on this Mac, never by Gemini", { timeout: 10000 }, async () => {
   const calc = calculator()
   const { remote, here, client, done } = await setUp({ calc, replies: [{ words: [WORKED] }], local: [PROGRAM] })
+  client.codeCheck = true
   try {
     await say(client, SUM)
     assert.equal(await client.check(SUM), config.CHECK_NOTE.replace("{answer}", "395"))
@@ -623,6 +624,7 @@ test("with Ollama stopped, Gemini writes the program that checks a sum, and it s
   const gemini = new Gemini({ readKey: async () => KEY, baseURL: remote.url })
   const client = new OllamaClient("gemma4:12b", calc, gemini, "gemma4:12b")
   client.setModel(MODEL)
+  client.codeCheck = true
   try {
     await say(client, SUM)
     assert.equal(await client.check(SUM), config.CHECK_NOTE.replace("{answer}", "395"))
@@ -633,6 +635,29 @@ test("with Ollama stopped, Gemini writes the program that checks a sum, and it s
     assert.equal(JSON.stringify(asked.input).includes(SUM), true)
     assert.equal(JSON.stringify(asked.input).includes(WORKED), false) // the question only, not the answer
     assert.equal(asked.generation_config.thinking_level, "low")
+    assert.ok(down.tried.every((url) => !url.endsWith("/api/chat")), "Ollama was asked to chat")
+  } finally {
+    client.cancel()
+    down.restore()
+    remote.close()
+  }
+})
+
+test("with Ollama stopped and the check off (the default), Gemini is not asked for a program and nothing runs", { timeout: 10000 }, async () => {
+  const calc = calculator()
+  const remote = await google([{ words: [WORKED] }, { words: PROGRAM }])
+  const down = noOllama()
+  const gemini = new Gemini({ readKey: async () => KEY, baseURL: remote.url })
+  const client = new OllamaClient("gemma4:12b", calc, gemini, "gemma4:12b")
+  client.setModel(MODEL)
+  assert.equal(client.codeCheck, false)
+  try {
+    await say(client, SUM)
+    let started = false
+    assert.equal(await client.check(SUM, () => (started = true)), null)
+    assert.equal(started, false)
+    assert.deepEqual(calc.ran, [])
+    assert.equal(remote.sent.length, 1)
     assert.ok(down.tried.every((url) => !url.endsWith("/api/chat")), "Ollama was asked to chat")
   } finally {
     client.cancel()

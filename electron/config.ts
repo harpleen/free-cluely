@@ -61,6 +61,11 @@ export const ANSWER_MAX_TOKENS = 2000
 // 270 tuning questions that added 3 or 4 right answers (3 Dec 2026).
 // CHECK_BUDGET_MS bounds the whole check, and ANSWER_AND_CHECK_MS the wait
 // from the question to the end of its check.
+// Off since 16 Dec 2026 (2.2.1): no line under an answer, no program
+// written or run, and nothing told to a follow-up. On the stage 3 run (15 Dec)
+// 12 of 43 check lines showed a wrong figure, often under a right answer.
+// The code is kept; set this to true to bring the check back.
+export const CODE_CHECK = false
 export const CHECK_TEMPERATURE = 0.2
 export const CHECK_TOKENS = 1200
 export const CHECK_BUDGET_MS = 45000

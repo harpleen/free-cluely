@@ -11,6 +11,7 @@ import {
   CHECK_PROMPT,
   CHECK_TEMPERATURE,
   CHECK_TOKENS,
+  CODE_CHECK,
   CONTEXT_TOKENS,
   GEMINI_CONTEXT_TOKENS,
   DEFAULT_MODEL,
@@ -284,7 +285,11 @@ export class OllamaClient {
   private checking: AbortController | null = null
   private askedAt = 0 // when the last question was sent
 
+  // Off unless CODE_CHECK in config.ts turns it on (off since 16 Dec 2026).
+  codeCheck: boolean = CODE_CHECK
+
   async check(question: string, onStart: () => void = () => {}): Promise<string | null> {
+    if (!this.codeCheck) return null
     const answered = this.history[this.history.length - 1]
     if (!this.calculator || this.controller || answered?.role !== "assistant") return null
     const asked = this.history[this.history.length - 2]
@@ -671,7 +676,7 @@ export class OllamaClient {
     // that picks that answer up (see picksUpEarlier). Written into the
     // answer instead, it made the model read the whole answer again, and the
     // question waited 3 s (3 Dec 2026).
-    const printed = picksUpEarlier(text) ? this.history[this.history.length - 1]?.checked : undefined
+    const printed = this.codeCheck && picksUpEarlier(text) ? this.history[this.history.length - 1]?.checked : undefined
     const check = printed === undefined ? undefined : CHECK_FOLLOW.replace("{answer}", () => printed)
     const before = [check, extras.context, extras.passages].filter(Boolean).join("\n\n")
     const turn: StoredMessage = { role: "user", content: before ? `${before}\n\nQuestion: ${text}` : text }

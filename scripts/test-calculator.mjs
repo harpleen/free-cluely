@@ -259,6 +259,7 @@ test("a sum is checked: the question alone is sent, and what the program prints 
   try {
     const calculator = fakeCalculator([{ done: true, output: "ANSWER: 395" }])
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     let started = false
     const note = await client.check(SUM, () => (started = true))
@@ -298,6 +299,7 @@ test("nothing is added for programs cut off twice, a failed one, or a question t
   try {
     const calculator = fakeCalculator([{ done: false, output: "ANSWER: 5\n(Stopped: it ran too long.)" }])
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     assert.equal(await client.check(SUM), null)
     assert.equal(calculator.ran.length, 0)
@@ -320,6 +322,7 @@ test("a cut-off program is asked for once more, and the second one is run", asyn
   try {
     const calculator = fakeCalculator([{ done: true, output: "ANSWER: 395" }])
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     assert.equal(await client.check(SUM), config.CHECK_NOTE.replace("{answer}", "395"))
     assert.deepEqual(ollama.sent[2].messages, [
@@ -340,6 +343,7 @@ test("the check waits until a long answer has been read back", { timeout: 5000 }
   const ollama = standIn([{ words: [`${WORKED} ${"Working. ".repeat(40)}`] }, { words: PROGRAM }], { readBack: () => held })
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await ask(client, SUM)
     const checking = client.check(SUM)
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -358,6 +362,7 @@ test("no check is started once the question's time is up", async () => {
   try {
     const calculator = fakeCalculator()
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     client.askedAt -= config.ANSWER_AND_CHECK_MS
     assert.equal(await client.check(SUM), null)
@@ -372,6 +377,7 @@ test("a newer question drops a check under way", { timeout: 5000 }, async () => 
   try {
     const calculator = fakeCalculator()
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     const checking = client.check(SUM)
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -387,6 +393,7 @@ test("a question that leans on the one before is not checked on its own words", 
   const ollama = standIn([{ words: ["Six."] }, { words: ["3 x 6 + 1 = 19."] }, { words: ["= 1/72"] }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await ask(client, "What is 2 times 3?")
     await ask(client, "And what is 3 times that, plus 1 more?")
     assert.equal(await client.check("And what is 3 times that, plus 1 more?"), null)
@@ -404,6 +411,7 @@ test("a follow-up is still known as one when the cut leaves nothing before it", 
   const ollama = standIn([{ words: [`7 x 1 = 7. ${"a".repeat(60000)}`] }, { words: ["7 x 6 = 42"] }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await ask(client, "What is 7 times 1?")
     await ask(client, "How many with 7 dice?")
     assert.equal(client.history.length, 2)
@@ -418,6 +426,7 @@ test("only a question that picks up the earlier answer is told what the check pr
   const ollama = standIn([{ words: [WORKED] }, { words: PROGRAM }, { words: ["I studied there."] }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator([{ done: true, output: "ANSWER: 395" }]))
+    client.codeCheck = true
     await ask(client, SUM)
     assert.notEqual(await client.check(SUM), null)
     await ask(client, "What did you study at university?")
@@ -432,6 +441,7 @@ test("a reply that finished without a program is not asked for again", async () 
   try {
     const calculator = fakeCalculator()
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     assert.equal(await client.check(SUM), null)
     assert.equal(ollama.sent.length, 2)
@@ -446,6 +456,7 @@ test("a program fenced as py runs, and its figure is shown as code", async () =>
   try {
     const calculator = fakeCalculator([{ done: true, output: "ANSWER: 2**10 `x`" }])
     const client = new OllamaClient("gemma4:12b", calculator)
+    client.codeCheck = true
     await ask(client, SUM)
     assert.equal(await client.check(SUM), "\n\n**Checked by running code:** `2**10 'x'`")
     assert.deepEqual(calculator.ran, ["print('ANSWER: 2**10')\n"])
@@ -461,6 +472,7 @@ test("a line goes only under an answer that works something out", async () => {
   const ollama = standIn([{ words: ["It pays more each year."] }, { words: ["(103 - 98) × 20 = 100"] }, { words: PROGRAM }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await ask(client, known)
     assert.equal(await client.check(known), null)
     assert.equal(ollama.sent.length, 1)
@@ -476,6 +488,7 @@ test("no check while a question about the screen is still remembered", async () 
   const ollama = standIn([{ words: ["The die has 8 sides."] }, { words: ["Row 4."] }, { words: [WORKED] }, { words: [WORKED] }, { words: PROGRAM }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await client.send("Answer what is on the screen.", undefined, () => {}, { context: "A die with 8 sides." })
     await ask(client, "Which row is bigger?")
     await ask(client, SUM)
@@ -522,6 +535,7 @@ for (const [name, interrupt] of [
     try {
       const calculator = slowCalculator()
       const client = new OllamaClient("gemma4:12b", calculator)
+      client.codeCheck = true
       await ask(client, SUM)
       const checking = client.check(SUM)
       while (!calculator.seen.started) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -538,11 +552,51 @@ test("Reset drops a check while the program is being written", { timeout: 5000 }
   const ollama = standIn([{ words: [WORKED] }, { words: ["```python\n"], open: true }])
   try {
     const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    client.codeCheck = true
     await ask(client, SUM)
     const checking = client.check(SUM)
     await new Promise((resolve) => setTimeout(resolve, 50))
     client.reset()
     assert.equal(await checking, null)
+  } finally {
+    ollama.restore()
+  }
+})
+
+test("the code check is off by default", () => {
+  assert.equal(config.CODE_CHECK, false)
+  assert.equal(new OllamaClient("gemma4:12b", fakeCalculator()).codeCheck, false)
+})
+
+test("with the default, a worked sum is answered and nothing is checked: no line, no start, no program, no further request", { timeout: 5000 }, async () => {
+  const ollama = standIn([{ words: [WORKED] }])
+  try {
+    const calculator = fakeCalculator()
+    const client = new OllamaClient("gemma4:12b", calculator)
+    await ask(client, SUM)
+    let started = false
+    assert.equal(await client.check(SUM, () => (started = true)), null)
+    assert.equal(started, false)
+    assert.deepEqual(calculator.ran, [])
+    assert.equal(ollama.sent.length, 1)
+  } finally {
+    ollama.restore()
+  }
+})
+
+test("with the default, a follow-up is sent without the check text, even if a printed answer were held", { timeout: 5000 }, async () => {
+  const ollama = standIn([{ words: [WORKED] }, { words: ["Yes, 395."] }])
+  try {
+    const client = new OllamaClient("gemma4:12b", fakeCalculator())
+    await ask(client, SUM)
+    assert.equal(await client.check(SUM), null)
+    client.history[client.history.length - 1].checked = "395"
+    await ask(client, "Are you sure it is 391?")
+    assert.equal(ollama.sent.length, 2)
+    const last = ollama.sent[1].messages.at(-1).content
+    assert.equal(last, "Are you sure it is 391?")
+    assert.equal(last.includes(config.CHECK_FOLLOW.slice(0, 20)), false)
+    assert.equal(last.includes("395"), false)
   } finally {
     ollama.restore()
   }
