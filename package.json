@@ -1,6 +1,6 @@
 {
   "name": "free-cluely",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Local-first interview overlay: answers typed, screenshotted and spoken questions from your own notes. Runs on Ollama; Gemini is optional, with your own key.",
   "license": "Apache-2.0",
