@@ -22,6 +22,7 @@ import {
   MODEL_PICKS,
   THINK_HARDER,
   type GeminiModel,
+  type QuestionKind,
   type ThinkingLevel
 } from "./config"
 import { thinkingKind } from "./questions"
@@ -157,21 +158,21 @@ export class Gemini {
 
   // The thinking level for a question asked in the chat: the model's level
   // for that kind of question (byQuestion), or its usual one.
-  thinkingFor(model: string, question: string): ThinkingLevel {
+  thinkingFor(model: string, question: string, kind: QuestionKind = thinkingKind(question)): ThinkingLevel {
     const spec = this.settings(model)
-    return spec.byQuestion?.[thinkingKind(question)] ?? spec.thinking
+    return spec.byQuestion?.[kind] ?? spec.thinking
   }
 
   // The model actually asked for a question asked in the chat: another one
   // set for that kind of question (modelByQuestion), or the chosen one.
-  modelFor(model: string, question: string): string {
-    return this.settings(model).modelByQuestion?.[thinkingKind(question)] ?? model
+  modelFor(model: string, question: string, kind: QuestionKind = thinkingKind(question)): string {
+    return this.settings(model).modelByQuestion?.[kind] ?? model
   }
 
   // How long the model set for this kind of question may take to put up its
   // first words (firstWordsByQuestion), if it has a limit of its own.
-  firstWordsFor(model: string, question: string): number | undefined {
-    return this.settings(model).firstWordsByQuestion?.[thinkingKind(question)]
+  firstWordsFor(model: string, question: string, kind: QuestionKind = thinkingKind(question)): number | undefined {
+    return this.settings(model).firstWordsByQuestion?.[kind]
   }
 
   // The request for a conversation laid out as the local model takes it:

@@ -9,6 +9,8 @@ const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const {
   asksAboutPerson,
+  asksAboutTheUser,
+  conversationKind,
   clipLines,
   closingQuestion,
   lastQuestionIn,
@@ -537,4 +539,26 @@ test("a question naming the GB electricity market goes to the energy route, even
   // About the person, even in the market's words.
   not("Tell me about a time you worked with the system operator on a project.", "person")
   not("Why do you want to work in electricity trading?", "person")
+})
+
+test("in a conversation on the energy route, a later turn stays on it unless it is plainly about the user (NEXT-13)", () => {
+  // Made up, none from a test bank or the trader scenarios.
+  const stays = (q) => assert.equal(conversationKind(q, true), "energy", q)
+  const leaves = (q) => assert.equal(asksAboutTheUser(q), true, q)
+  stays("Does that change what you'd do?")
+  stays("Are you sure?")
+  stays("Walk me through it.")
+  stays("What would you do if the price doubled?")
+  stays("And if it were 30 megawatt-hours?")
+  stays("What is 18% of 450?")
+  leaves("Tell me about yourself.")
+  leaves("Why do you want this role?")
+  leaves("What did you study at university?")
+  leaves("What is your biggest weakness?")
+  leaves("Describe a time when you worked in a team.")
+  leaves("Why Cobblestone?")
+  assert.equal(conversationKind("Why do you want this role?", true), "person")
+  // With no energy turn before it, a question keeps its own route.
+  assert.equal(conversationKind("Does that change what you'd do?", false), thinkingKind("Does that change what you'd do?"))
+  assert.equal(conversationKind("What is 18% of 450?", false), "sum")
 })

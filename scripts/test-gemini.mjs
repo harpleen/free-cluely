@@ -238,7 +238,7 @@ test("market reasoning about power and gas is asked of the model set for it, at 
   const { remote, client, usage, done } = await setUp({ replies: [{ words: ["They fall."] }, { words: ["A loss of 900 pounds."] }] })
   try {
     await say(client, ENERGY)
-    client.cancel()
+    client.reset() // a new conversation: in the same one the sum would stay on the energy route (NEXT-13)
     await say(client, "You buy 300 megawatt hours at £61 and sell at £58. What is your profit or loss?")
     const spec = config.GEMINI_MODELS[MODEL]
     assert.equal(spec.modelByQuestion.energy, "gemini-4-hydrogen")
@@ -1158,8 +1158,8 @@ test("there is a button for each of three models, each with a shortcut of its ow
   assert.ok(isGemini(config.MODEL_PICKS[0].model)) // Fast is the everyday model itself
 })
 
-test("an energy-route question gets the two answer-form rules after the notes; other questions and follow-ups do not (2.2.1)", { timeout: 10000 }, async () => {
-  const { remote, client, done } = await setUp({ replies: [{ words: ["NESO balances the system."] }, { words: ["Yes."] }, { words: ["Four."] }] })
+test("an energy-route question gets the answer-form rules after the notes; a question on another route does not", { timeout: 10000 }, async () => {
+  const { remote, client, done } = await setUp({ replies: [{ words: ["NESO balances the system."] }, { words: ["Four."] }] })
   const form = config.ENERGY_ANSWER_FORM
   try {
     client.setFixed({ any: true, pinned: "The user's pinned notes:\n\nPINNED" })
@@ -1168,10 +1168,32 @@ test("an energy-route question gets the two answer-form rules after the notes; o
     assert.ok(first.includes(JSON.stringify(form).slice(1, 80)), "the rules were not sent")
     // After the notes, so the start of the prompt is the same as for any question.
     assert.ok(first.indexOf("PINNED") < first.indexOf(JSON.stringify(form).slice(1, 40)))
-    await say(client, "Are you sure?")
-    assert.ok(!JSON.stringify(remote.sent[1].body).includes(JSON.stringify(form).slice(1, 80)))
+    client.reset()
     await say(client, "What is two plus two?")
-    assert.ok(!JSON.stringify(remote.sent[2].body).includes(JSON.stringify(form).slice(1, 80)))
+    assert.ok(!JSON.stringify(remote.sent[1].body).includes(JSON.stringify(form).slice(1, 80)))
+  } finally {
+    done()
+  }
+})
+
+test("once a conversation is on the energy route, later turns stay on it, with its model and rules, unless plainly about the user; Reset ends it (NEXT-13)", { timeout: 10000 }, async () => {
+  const replies = ["NESO balances the system.", "Yes.", "Yes, I'd hold.", "Four.", "I studied maths.", "Four."].map((w) => ({ words: [w] }))
+  const { remote, client, done } = await setUp({ replies })
+  const has = (i) => JSON.stringify(remote.sent[i].body).includes(JSON.stringify(config.ENERGY_ANSWER_FORM).slice(1, 80))
+  const spec = config.GEMINI_MODELS[MODEL]
+  try {
+    client.setFixed({ any: true, pinned: "The user's pinned notes:\n\nPINNED" })
+    await say(client, "What does NESO do?")
+    await say(client, "Are you sure?")
+    await say(client, "An hour before, the wind forecast drops. Does that change what you'd do?")
+    await say(client, "What is two plus two?")
+    await say(client, "Tell me about your degree.")
+    client.reset()
+    await say(client, "What is two plus two?")
+    assert.deepEqual(remote.sent.map((_, i) => has(i)), [true, true, true, true, false, false])
+    const hyd = spec.modelByQuestion.energy
+    assert.deepEqual(remote.sent.map((r) => r.body.model), [hyd, hyd, hyd, hyd, MODEL, MODEL])
+    assert.equal(remote.sent[2].body.generation_config.thinking_level, spec.byQuestion.energy)
   } finally {
     done()
   }

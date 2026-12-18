@@ -28,11 +28,12 @@ import {
   GEMINI_ANSWER_TOKENS,
   FALLBACK_NOTE,
   THINK_HARDER,
+  type QuestionKind,
   type ThinkingLevel,
   VOICE_INTRO
 } from "./config"
 import { type Gemini, GeminiError, isGemini } from "./Gemini"
-import { leansOnEarlier, opensAsFollowUp, picksUpEarlier, thinkingKind, wantsCheck } from "./questions"
+import { conversationKind, leansOnEarlier, opensAsFollowUp, picksUpEarlier, thinkingKind, wantsCheck } from "./questions"
 
 // How long Ollama keeps the model in memory after a request. Its default
 // is five minutes; a practice session has longer pauses than that, and a
@@ -160,6 +161,10 @@ export function printedAnswer(output: string): string | null {
 // config.ts.
 export class OllamaClient {
   private history: StoredMessage[] = []
+  // Whether a turn of this conversation has gone to the energy route (until
+  // Reset), and the route of the question now being answered (see send).
+  private energyTalk = false
+  private turnKind: QuestionKind | undefined
   private controller: AbortController | null = null
   private fixed: FixedNotes = { any: false }
 
@@ -221,6 +226,7 @@ export class OllamaClient {
   reset(): void {
     this.cancel()
     this.history = []
+    this.energyTalk = false
   }
 
   cancel(): void {
@@ -690,7 +696,12 @@ export class OllamaClient {
     // A question on the energy route gets ENERGY_ANSWER_FORM after the rest of
     // the prompt, for that question alone: the notes before it stay the same
     // from question to question, so Gemini can still reuse its reading of them.
-    const energy = isGemini(this.model) && thinkingKind(text) === "energy"
+    // Once a turn of this conversation has gone to the energy route, later
+    // turns stay on it, with its model and rules, unless plainly about the
+    // user (conversationKind, NEXT-13).
+    const energy = isGemini(this.model) && conversationKind(text, this.energyTalk) === "energy"
+    // The route stream() asks by, for this question alone.
+    this.turnKind = isGemini(this.model) ? conversationKind(text, this.energyTalk) : undefined
     const system = energy ? `${this.system()}\n\n${ENERGY_ANSWER_FORM}` : this.system()
     this.trim(system.length + turn.content.length + (image ? IMAGE_CHARS : 0))
     this.history.push(turn)
@@ -715,6 +726,7 @@ export class OllamaClient {
         extras.pick
       )
       this.history.push({ role: "assistant", content: reply })
+      if (energy) this.energyTalk = true
       this.controller = null
       // Not worth a request for a short answer, which is read back in a
       // tenth of a second anyway.
@@ -726,6 +738,7 @@ export class OllamaClient {
       throw error
     } finally {
       this.controller = null
+      this.turnKind = undefined
     }
   }
 
@@ -859,13 +872,16 @@ export class OllamaClient {
       const last = [...messages].reverse().find((m) => m.role === "user")?.content ?? ""
       const at = last.lastIndexOf("\n\nQuestion: ")
       const question = at < 0 ? last : last.slice(at + "\n\nQuestion: ".length)
-      usual = this.gemini.thinkingFor(this.model, question)
+      // The route send() set for this question (it knows the conversation),
+      // or the question's own.
+      const route = this.turnKind ?? thinkingKind(question)
+      usual = this.gemini.thinkingFor(this.model, question, route)
       // A model the user picked is asked whatever kind of question this is,
       // at the pick's own thinking level if it has one.
       thinking = pick?.thinking ?? usual
-      const routed = pick ? pick.model : this.gemini.modelFor(this.model, question)
+      const routed = pick ? pick.model : this.gemini.modelFor(this.model, question, route)
       if (routed !== this.model) askAs = routed
-      if (askAs && !pick) routeFirstMs = this.gemini.firstWordsFor(this.model, question)
+      if (askAs && !pick) routeFirstMs = this.gemini.firstWordsFor(this.model, question, route)
     }
     // Gemini has its own room for an answer: any thinking counts towards it.
     // A picked model has its own room and its own clock for first words on

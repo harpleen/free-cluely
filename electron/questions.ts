@@ -400,6 +400,32 @@ export function thinkingKind(text: string): QuestionKind {
   return "other"
 }
 
+// A question plainly about the user: their CV, their experience, their
+// motives ("Tell me about yourself.", "Why do you want this role?", "What
+// did you study?"). Narrower than the person route above, which takes any
+// "you": "Does that change what you'd do?" asks about the market.
+const ABOUT_THE_USER =
+  /\b(?:yourself|tell me about you|(?:your|my) (?:(?:biggest|greatest|main|key|best|own|recent|most recent) )?(?:cv|résumé|resume|experience|background|degree|studies|course|modules?|dissertation|thesis|internships?|placements?|previous (?:job|role)|last (?:job|role)|current (?:job|role)|career|strengths?|weakness(?:es)?|motivations?|interests|hobbies|goals|ambitions?|achievements?)|why (?:do|did|would) you (?:want|apply|choose|pick|like|enjoy)|why (?:this (?:role|job|firm|company)|cobblestone|trading|energy)\W*$|what (?:made|makes|drew|draws|attracted|attracts) you|where do you see yourself|have you (?:ever )?(?:worked|done|had|led|studied|used|traded)|did you (?:study|work|do|learn|enjoy|lead)|(?:at|in) your (?:last|previous|current) (?:job|role|team|company))/i
+// "Describe a time when...", "Give me an example of a situation where...":
+// a story from the user's own past. (Not asksAboutPerson, which also takes
+// any short "Walk me through it.")
+const A_TIME_WHEN = /\b(?:describe|tell me about|give (?:me )?an example of|talk me through|walk me through) (?:a|an|one) (?:time|situation|occasion|moment|instance)\b/i
+export function asksAboutTheUser(text: string): boolean {
+  const plain = straightened(text)
+  return ABOUT_THE_USER.test(plain) || A_TIME_WHEN.test(plain)
+}
+
+// The route of a question asked in the chat, given whether an earlier turn
+// of the same conversation went to the energy route (NEXT-13, 18 Dec 2026):
+// once a conversation is on the energy route, later turns stay on it, with
+// the same model and rules, unless the new question is plainly about the
+// user. "Does that change what you'd do?" after a market scenario went to
+// the person route and Flash-Lite, and gave the lowest mark of round 1.
+export function conversationKind(text: string, energyBefore: boolean): QuestionKind {
+  if (energyBefore && !asksAboutTheUser(text)) return "energy"
+  return thinkingKind(text)
+}
+
 // A question that only makes sense after the one before it ("And with three
 // dice?", "What is half of that?", "Good. So how much after three years?").
 // A program given those words alone would work out something else, so when
