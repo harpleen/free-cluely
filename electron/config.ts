@@ -274,7 +274,9 @@ export const GB_MARKET_TERMS_ROUTE = true
 // rest of the prompt for that question alone. Rules 1 and 2 are 2.2.1's,
 // from Daniel's read-aloud of 2.2.0 (16 Dec 2026). The rule text below is
 // the chat session's, word for word, from its round 1 grade of the trader
-// scenarios (NEXT-13, 18 Dec 2026): rules 3 and 4 are for the turn where a
+// scenarios (NEXT-13, 18 Dec 2026), rules 3 and 4 amended by its round 2
+// grade (rounded break-even, no stock phrases, end on what to do now). Rules
+// 3 and 4 are for the turn where a
 // trader asks for a decision or changes one fact. The default route for
 // quick sums and probability keeps the rules above.
 export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Four rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
@@ -283,9 +285,9 @@ export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electri
 
 2. "What is" and "who is" questions: open with one direct sentence that says what the thing is. No "either ... or" opening. Then at most two more sentences, on the point an interviewer would ask next. Example: "National Grid Electricity Transmission owns the high-voltage transmission network across England and Wales. People also use the name for the system operator, but NESO has done that job since October 2024."
 
-3. When asked for a decision (what would you do, buy or sell, hold or wait): say the decision in the first sentence. Then give the money result of each outcome. Then weigh them: say what the uncertain choice is worth at even odds, and how likely the good outcome must be before it beats the safe one, worked out from the figures given. End with the one thing that would prove the decision wrong. Example: "I'd sell now. Selling locks in £100. Holding makes £300 if the price is £90 and loses £200 if it is £40, so at even odds holding is worth £50, less than the £100 in hand. Holding only wins if the high price is more than 60% likely. I'd be wrong to sell if the system turns out short."
+3. When asked for a decision (what would you do, buy or sell, hold or wait): say the decision in the first sentence. Then give the money result of each outcome. Then weigh them: say what the uncertain choice is worth at even odds, and how likely the good outcome must be before it beats the safe one, worked out from the figures given and rounded to a whole number ("about 56%"). End with the one thing that would prove the decision wrong. Example: "I'd sell now. Selling locks in £100. Holding makes £300 if the price is £90 and loses £200 if it is £40, so at even odds holding is worth £50, less than the £100 in hand. Holding only wins if the high price is more than 60% likely. I'd be wrong to sell if the system turns out short."
 
-4. When the interviewer changes one fact (now suppose, a week later, does that change your view): first say what the change does to the system, short or long, and to the price. Then say whether the price on offer will already have moved, because everyone sees the same news. Then name one knock-on effect on someone else: another kind of plant, the other country, or a party on a fixed price. Keep it to five sentences.`
+4. When the interviewer changes one fact (now suppose, a week later, does that change your view): first say what the change does to the system, short or long, and to the price. If the question has a price someone is offering, say whether that price will have moved now that the news is public, in your own words each time; if there is no such price, leave this out. Then name one effect on someone else: another kind of plant, the other country, or a party on a fixed price. Do not use the words "knock-on effect". End with one sentence on what you would now do or expect. Keep it to five sentences.`
 
 // Put at the end of an answer written by the chosen model because the model
 // set for that kind of question did not answer (too slow, or an error).
