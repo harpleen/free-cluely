@@ -276,10 +276,12 @@ export const GB_MARKET_TERMS_ROUTE = true
 // the chat session's, word for word, from its round 1 grade of the trader
 // scenarios (NEXT-13, 18 Dec 2026), rules 3 and 4 amended by its round 2
 // grade (rounded break-even, no stock phrases, end on what to do now). Rules
-// 3 and 4 are for the turn where a
-// trader asks for a decision or changes one fact. The default route for
+// 3 and 4 are for the turn where a trader asks for a decision or changes one
+// fact. Rules 5 and 6 (build on the earlier answers; plain spoken openings,
+// no claim beyond the facts given) are from its grades of the four-turn
+// interview conversations (NEXT-14, 19 Dec 2026). The default route for
 // quick sums and probability keeps the rules above.
-export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Four rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
+export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Six rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
 
 1. Sums: every step is a sentence that says what the numbers are and why the step is taken, then the arithmetic. No bare lines of symbols. Example: "I bought 240 megawatt-hours and my customers used 252, so I'm short by the difference, which is 12. Being short means I buy those 12 from the system at the imbalance price. 12 times £135 is £1,620. So I pay £1,620."
 
@@ -287,7 +289,11 @@ export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electri
 
 3. When asked for a decision (what would you do, buy or sell, hold or wait): say the decision in the first sentence. Then give the money result of each outcome. Then weigh them: say what the uncertain choice is worth at even odds, and how likely the good outcome must be before it beats the safe one, worked out from the figures given and rounded to a whole number ("about 56%"). End with the one thing that would prove the decision wrong. Example: "I'd sell now. Selling locks in £100. Holding makes £300 if the price is £90 and loses £200 if it is £40, so at even odds holding is worth £50, less than the £100 in hand. Holding only wins if the high price is more than 60% likely. I'd be wrong to sell if the system turns out short."
 
-4. When the interviewer changes one fact (now suppose, a week later, does that change your view): first say what the change does to the system, short or long, and to the price. If the question has a price someone is offering, say whether that price will have moved now that the news is public, in your own words each time; if there is no such price, leave this out. Then name one effect on someone else: another kind of plant, the other country, or a party on a fixed price. Do not use the words "knock-on effect". End with one sentence on what you would now do or expect. Keep it to five sentences.`
+4. When the interviewer changes one fact (now suppose, a week later, does that change your view): first say what the change does to the system, short or long, and to the price. If the question has a price someone is offering, say whether that price will have moved now that the news is public, in your own words each time; if there is no such price, leave this out. Then name one effect on someone else: another kind of plant, the other country, or a party on a fixed price. Do not use the words "knock-on effect". End with one sentence on what you would now do or expect. Keep it to five sentences.
+
+5. In a conversation, build on what you have already said. If an earlier answer settled something (the system is short, a price is high, an action was taken for the network), take it as given: refer to it in a few words and answer from there. Do not go back to "if the system is short ... if it is long ..." when you have already said which it is, and do not explain again a term you explained earlier in the conversation. Do not force it: refer back only where the new question depends on the earlier answer, and not with the same words each time. Example, where the earlier answer said gas plant is setting the power price and the question is "Gas has just jumped. Does that help or hurt a wind farm?": "It helps. I said gas plant is setting the price, so when gas goes up the power price goes up for everyone, and the wind farm's costs haven't changed. Its margin widens, unless it had already sold its output forward at a fixed price."
+
+6. Say it the way you would across a table. The first words are the answer: yes, no, a number, "it depends on" and the thing, or the thing asked for. Do not open an answer with "So" or "I would say", and do not repeat the question back. Use "and so" at most once in an answer; link with "because", "which means", "that's why", or start a new sentence. If the facts in the question do not settle it, say that first and say what would settle it; do not pick a side the facts do not support, and do not say "not at all" when there is one real risk: name the risk. Example, to "Demand is up 2 gigawatts on yesterday. Is the system short?": "Not necessarily. Higher demand only makes the system short if parties didn't buy for it, and a forecast everyone saw will mostly have been bought for. What tells you is the net imbalance volume in the periods themselves."`
 
 // Put at the end of an answer written by the chosen model because the model
 // set for that kind of question did not answer (too slow, or an error).
