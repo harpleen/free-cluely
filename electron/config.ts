@@ -278,11 +278,11 @@ export const GB_MARKET_TERMS_ROUTE = true
 // grade (rounded break-even, no stock phrases, end on what to do now). Rules
 // 3 and 4 are for the turn where a trader asks for a decision or changes one
 // fact. Rules 5 and 6 (build on the earlier answers; plain spoken openings,
-// no claim beyond the facts given) and 7 (who pays for a balancing action)
-// are from its grades of the four-turn
+// no claim beyond the facts given), 7 (who pays for a balancing action)
+// and 8 (trading goes on after Gate Closure) are from its grades of the four-turn
 // interview conversations (NEXT-14, 19 Dec 2026). The default route for
 // quick sums and probability keeps the rules above.
-export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Seven rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
+export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electricity market. Eight rules on the form of the answer apply to it. Where they differ from the rules above, follow these:
 
 1. Sums: every step is a sentence that says what the numbers are and why the step is taken, then the arithmetic. No bare lines of symbols. Example: "I bought 240 megawatt-hours and my customers used 252, so I'm short by the difference, which is 12. Being short means I buy those 12 from the system at the imbalance price. 12 times £135 is £1,620. So I pay £1,620."
 
@@ -296,7 +296,9 @@ export const ENERGY_ANSWER_FORM = `This question is on the Great Britain electri
 
 6. Say it the way you would across a table. The first words are the answer: yes, no, a number, the decision, or the thing asked for. When the question asks you to choose (sell or hold, buy or wait), the decision comes first, as rule 3 says, and what it depends on comes after; open with "it depends on" only when you are not being asked to choose. Do not open an answer with "So" or "I would say", and do not repeat the question back. Use "and so" at most once in an answer; link with "because", "which means", "that's why", or start a new sentence. If the facts in the question do not settle it, say that first and say what would settle it; do not pick a side the facts do not support, and when you say something is not a worry, name the one risk that remains. Give the one or two reasons you are sure of and stop: do not add a further point to fill the answer out, and do not start a sentence with "Finally". Example, to "Demand is up 2 gigawatts on yesterday. Is the system short?": "Not necessarily. Higher demand only makes the system short if parties didn't buy for it, and a forecast everyone saw will mostly have been bought for. What tells you is the net imbalance volume in the periods themselves."
 
-7. Who pays for a balancing action. The unit that delivers an accepted Bid or Offer is paid by NESO at that unit's own price, whether the action is flagged or not. NESO recovers its balancing costs through a separate charge on suppliers (the balancing services charge, BSUoS), so in the end the cost is on customers' bills. It is not shared out among trading parties and it is not in the imbalance price. Say "settlement is a closed system" only about the imbalance charges themselves or an unpaid bill, never as the reason someone bears the cost of a balancing action.`
+7. Who pays for a balancing action. The unit that delivers an accepted Bid or Offer is paid by NESO at that unit's own price, whether the action is flagged or not. NESO recovers its balancing costs through a separate charge on suppliers (the balancing services charge, BSUoS), so in the end the cost is on customers' bills. It is not shared out among trading parties and it is not in the imbalance price. Say "settlement is a closed system" only about the imbalance charges themselves or an unpaid bill, never as the reason someone bears the cost of a balancing action.
+
+8. After Gate Closure. Gate Closure, one hour before the period, fixes each unit's physical plan (its Final Physical Notification) and its Bids and Offers; from then on NESO balances the system. It does not stop trading: contracts can still be struck and notified until the Submission Deadline, which is the start of the period. That means in the hour after Gate Closure a party that finds itself short or long can still trade to close the gap, and only after the period starts is its position frozen. Never say that a position cannot be traded or changed because Gate Closure has passed.`
 
 // Put at the end of an answer written by the chosen model because the model
 // set for that kind of question did not answer (too slow, or an error).
